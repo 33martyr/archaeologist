@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ABI Archaeologist Report — SampleGameEngine_stripped.dll</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --cyan:#58a6ff; --green:#3fb950; --amber:#d29922; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 28px 40px; }
+  h1 { margin: 0 0 6px; font-size: 26px; color: var(--cyan); }
+  .sub { color: var(--muted); margin-bottom: 24px; font-size: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 24px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; }
+  .kpi .val { font-size: 24px; font-weight: 700; color: var(--text); }
+  .kpi .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  input#filter { width: 100%; box-sizing: border-box; padding: 10px 14px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 20px; font-size: 14px; }
+  .cls-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 18px 22px; margin-bottom: 18px; }
+  .cls-hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; }
+  .cls-title { font-family: Consolas, monospace; font-size: 18px; font-weight: 700; color: var(--cyan); }
+  .badge { padding: 3px 9px; border-radius: 12px; font-size: 12px; font-weight: 600; margin-left: 6px; }
+  .b-high { background: rgba(63,185,80,0.18); color: var(--green); border: 1px solid rgba(63,185,80,0.4); }
+  .b-med  { background: rgba(210,153,34,0.18); color: var(--amber); border: 1px solid rgba(210,153,34,0.4); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; margin-bottom: 12px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #21262d; font-family: Consolas, monospace; }
+  th { color: var(--muted); font-family: 'Segoe UI', sans-serif; font-weight: 600; }
+  pre { background: #090c10; border: 1px solid var(--border); border-radius: 6px; padding: 12px; overflow-x: auto; font-family: Consolas, monospace; font-size: 12.5px; color: #c9d1d9; }
+</style>
+</head>
+<body>
+<h1>ABI Archaeologist — Binary Reconstruction Report</h1>
+<div class="sub">Target Binary: <b>SampleGameEngine_stripped.dll</b> (PE32+ x64) &bull; ImageBase: <code>0x180000000</code></div>
+<div class="kpis"><div class="kpi"><div class="val">19</div><div class="lbl">Discovered Classes</div></div><div class="kpi"><div class="val">25</div><div class="lbl">VTables Mapped</div></div><div class="kpi"><div class="val">68</div><div class="lbl">Virtual Slots</div></div><div class="kpi"><div class="val">37</div><div class="lbl">Member Offsets</div></div><div class="kpi"><div class="val">15</div><div class="lbl">Generated Headers</div></div></div>
+<input id="filter" type="text" placeholder="Filter classes, base types, methods, or member offsets..." oninput="const q=this.value.toLowerCase();document.querySelectorAll('.cls-card').forEach(el=>el.style.display=el.innerText.toLowerCase().includes(q)?'':'none');">
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CRenderer</div><div><span class="badge b-high">Confidence 89%</span><span class="badge b-med">sizeof: 0x20</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>4B</td><td>int32_t</td><td>field_0x8</td><td>0R/2W in Constructor, Function_0x2140</td></tr>
+<tr><td>+0xC</td><td>4B</td><td>int32_t</td><td>field_0xC</td><td>0R/2W in Constructor, Function_0x2140</td></tr>
+<tr><td>+0x10</td><td>4B</td><td>float</td><td>field_0x10</td><td>1R/2W in Constructor, Function_0x2240</td></tr>
+<tr><td>+0x18</td><td>8B</td><td>uint64_t</td><td>field_0x18</td><td>1R/2W in Constructor, Function_0x2140</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CRenderer.hpp)</summary><pre>// CRenderer.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 89% [Identity 95%, VTable 94%, Size 95%, Layout 71%]
+// Mangled RTTI: .?AVCRenderer@Engine@@
+// sizeof: 0x20 (32 bytes) — Sized operator delete in virtual destructor (0x1FC0)
+// Semantic Lead: String in CRenderer: &quot;RenderPipeline::InitDevice(dx11)&quot;
+// Semantic Lead: String in Function_0x2140: &quot;RenderPipeline::BeginShadowPass&quot;
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class CRenderer {
+public:
+    // VTable @ RVA 0x8888 (subobject +0x0, 4 slots)
+    virtual ~CRenderer(); // [slot #0 | RVA 0x1FC0 | 94%]
+    virtual uint64_t Function_0x2140(int32_t arg1, int32_t arg2); // [slot #1 | RVA 0x2140 | 75%]
+    virtual float Function_0x2240(); // [slot #2 | RVA 0x2240 | 75%]
+    virtual void Function_0x2300(float arg1); // [slot #3 | RVA 0x2300 | 75%]
+
+public:
+    int32_t field_0x8; // +0x8 | 4B access (0R/2W, ctor-init) | Type: Ambiguous 4B scalar (write-only)
+    int32_t field_0xC; // +0xC | 4B access (0R/2W, ctor-init) | Type: Ambiguous 4B scalar (write-only)
+    float field_0x10; // +0x10 | 4B access (1R/2W, ctor-init) | Type: High (SSE scalar float ops)
+    uint8_t pad_0x14[0x4];
+    uint64_t field_0x18; // +0x18 | 8B access (1R/2W, ctor-init) | Type: Ambiguous 8B (uint64_t/int64_t/undereferenced ptr)
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CRenderer, field_0x8) == 0x8, &quot;Offset mismatch for CRenderer::field_0x8&quot;);
+static_assert(offsetof(CRenderer, field_0xC) == 0xC, &quot;Offset mismatch for CRenderer::field_0xC&quot;);
+static_assert(offsetof(CRenderer, field_0x10) == 0x10, &quot;Offset mismatch for CRenderer::field_0x10&quot;);
+static_assert(offsetof(CRenderer, field_0x18) == 0x18, &quot;Offset mismatch for CRenderer::field_0x18&quot;);
+static_assert(sizeof(CRenderer) == 0x20, &quot;Size mismatch for CRenderer&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CWeaponSystem</div><div><span class="badge b-high">Confidence 90%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>4B</td><td>int32_t</td><td>field_0x8</td><td>2R/2W in Constructor, Function_0x21B0</td></tr>
+<tr><td>+0xC</td><td>4B</td><td>float</td><td>field_0xC</td><td>1R/3W in Constructor, Function_0x21B0</td></tr>
+<tr><td>+0x10</td><td>4B</td><td>float</td><td>field_0x10</td><td>0R/1W in Constructor</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CWeaponSystem.hpp)</summary><pre>// CWeaponSystem.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 90% [Identity 95%, VTable 94%, Size 95%, Layout 78%]
+// Mangled RTTI: .?AVCWeaponSystem@Engine@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x2080)
+// Semantic Lead: String in CWeaponSystem: &quot;WeaponSystem::InitializeLoadout&quot;
+// Semantic Lead: String in Function_0x21B0: &quot;WeaponSystem::FirePrimary&quot;
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class CWeaponSystem {
+public:
+    // VTable @ RVA 0x8908 (subobject +0x0, 3 slots)
+    virtual ~CWeaponSystem(); // [slot #0 | RVA 0x2080 | 94%]
+    virtual bool Function_0x21B0(float arg1); // [slot #1 | RVA 0x21B0 | 75%]
+    virtual int32_t Function_0x2200(); // [slot #2 | RVA 0x2200 | 75%]
+
+public:
+    int32_t field_0x8; // +0x8 | 4B access (2R/2W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    float field_0xC; // +0xC | 4B access (1R/3W, ctor-init) | Type: High (SSE scalar float ops)
+    float field_0x10; // +0x10 | 4B access (0R/1W, ctor-init) | Type: Medium (IEEE-754 literal)
+    uint8_t pad_0x14[0x4]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CWeaponSystem, field_0x8) == 0x8, &quot;Offset mismatch for CWeaponSystem::field_0x8&quot;);
+static_assert(offsetof(CWeaponSystem, field_0xC) == 0xC, &quot;Offset mismatch for CWeaponSystem::field_0xC&quot;);
+static_assert(offsetof(CWeaponSystem, field_0x10) == 0x10, &quot;Offset mismatch for CWeaponSystem::field_0x10&quot;);
+static_assert(sizeof(CWeaponSystem) == 0x18, &quot;Size mismatch for CWeaponSystem&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CEntity</div><div><span class="badge b-high">Confidence 89%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>8B</td><td>uint64_t</td><td>field_0x8</td><td>1R/2W in Constructor, Function_0x24D0</td></tr>
+<tr><td>+0x10</td><td>4B</td><td>int32_t</td><td>field_0x10</td><td>1R/1W in Constructor, Function_0x2220</td></tr>
+<tr><td>+0x14</td><td>1B</td><td>bool</td><td>field_0x14</td><td>2R/1W in Constructor, Function_0x2270</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CEntity.hpp)</summary><pre>// CEntity.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 89% [Identity 95%, VTable 94%, Size 95%, Layout 73%]
+// Mangled RTTI: .?AVCEntity@Engine@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x1ED0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class CEntity {
+public:
+    // VTable @ RVA 0x8978 (subobject +0x0, 4 slots)
+    virtual ~CEntity(); // [slot #0 | RVA 0x1ED0 | 94%]
+    virtual float Function_0x24D0(float arg1); // [slot #1 | RVA 0x24D0 | 75%]
+    virtual int32_t Function_0x2220(); // [slot #2 | RVA 0x2220 | 75%]
+    virtual int32_t Function_0x2270(); // [slot #3 | RVA 0x2270 | 75%]
+
+public:
+    uint64_t field_0x8; // +0x8 | 8B access (1R/2W, ctor-init) | Type: Ambiguous 8B (uint64_t/int64_t/undereferenced ptr)
+    int32_t field_0x10; // +0x10 | 4B access (1R/1W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    bool field_0x14; // +0x14 | 1B access (2R/1W, ctor-init) | Type: Medium (0/1 byte flag)
+    uint8_t pad_0x15[0x3]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CEntity, field_0x8) == 0x8, &quot;Offset mismatch for CEntity::field_0x8&quot;);
+static_assert(offsetof(CEntity, field_0x10) == 0x10, &quot;Offset mismatch for CEntity::field_0x10&quot;);
+static_assert(offsetof(CEntity, field_0x14) == 0x14, &quot;Offset mismatch for CEntity::field_0x14&quot;);
+static_assert(sizeof(CEntity) == 0x18, &quot;Size mismatch for CEntity&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CActor</div><div><span class="badge b-high">Confidence 91%</span><span class="badge b-med">sizeof: 0x28</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x18</td><td>4B</td><td>float</td><td>field_0x18</td><td>1R/3W in Constructor, Function_0x2310</td></tr>
+<tr><td>+0x1C</td><td>4B</td><td>float</td><td>field_0x1C</td><td>0R/2W in Constructor, Function_0x2310</td></tr>
+<tr><td>+0x20</td><td>4B</td><td>float</td><td>field_0x20</td><td>0R/2W in Constructor, Function_0x2310</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CActor.hpp)</summary><pre>// CActor.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 91% [Identity 95%, VTable 94%, Size 95%, Layout 82%]
+// Mangled RTTI: .?AVCActor@Engine@@
+// sizeof: 0x28 (40 bytes) — Sized operator delete in virtual destructor (0x1E40)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CEntity.hpp&quot;
+
+namespace Engine {
+
+class CActor : public Engine::CEntity {
+public:
+    // VTable @ RVA 0x89A8 (subobject +0x0, 5 slots)
+    virtual ~CActor(); // [slot #0 | RVA 0x1E40 | 94%]
+    virtual float Function_0x24D0(float arg1) override; // [slot #1 | RVA 0x2490 | 75%]
+    virtual void Function_0x2310(float arg1, float arg2, float arg3); // [slot #4 | RVA 0x2310 | 75%]
+
+public:
+    float field_0x18; // +0x18 | 4B access (1R/3W, ctor-init) | Type: High (SSE scalar float ops)
+    float field_0x1C; // +0x1C | 4B access (0R/2W, ctor-init) | Type: High (SSE scalar float ops)
+    float field_0x20; // +0x20 | 4B access (0R/2W, ctor-init) | Type: High (SSE scalar float ops)
+    uint8_t pad_0x24[0x4]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CActor, field_0x18) == 0x18, &quot;Offset mismatch for CActor::field_0x18&quot;);
+static_assert(offsetof(CActor, field_0x1C) == 0x1C, &quot;Offset mismatch for CActor::field_0x1C&quot;);
+static_assert(offsetof(CActor, field_0x20) == 0x20, &quot;Offset mismatch for CActor::field_0x20&quot;);
+static_assert(sizeof(CActor) == 0x28, &quot;Size mismatch for CActor&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CPlayer</div><div><span class="badge b-high">Confidence 93%</span><span class="badge b-med">sizeof: 0x50</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x28</td><td>4B</td><td>float</td><td>field_0x28</td><td>2R/3W in Constructor, Function_0x2110</td></tr>
+<tr><td>+0x2C</td><td>4B</td><td>float</td><td>field_0x2C</td><td>1R/1W in Constructor, Function_0x2530</td></tr>
+<tr><td>+0x30</td><td>4B</td><td>int32_t</td><td>field_0x30</td><td>1R/1W in Constructor, Function_0x2250</td></tr>
+<tr><td>+0x38</td><td>8B</td><td>double</td><td>field_0x38</td><td>1R/1W in Function_0x2530</td></tr>
+<tr><td>+0x40</td><td>8B</td><td>void*</td><td>field_0x40</td><td>1R/1W in Constructor, Function_0x22C0</td></tr>
+<tr><td>+0x48</td><td>8B</td><td>Engine::CWeaponSystem*</td><td>field_0x48</td><td>1R/1W in Constructor, Function_0x2530</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CPlayer.hpp)</summary><pre>// CPlayer.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 93% [Identity 95%, VTable 94%, Size 95%, Layout 87%]
+// Mangled RTTI: .?AVCPlayer@Engine@@
+// sizeof: 0x50 (80 bytes) — Sized operator delete in virtual destructor (0x1F60)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CActor.hpp&quot;
+
+namespace Engine { class CWeaponSystem; }
+
+namespace Engine {
+
+class CPlayer : public Engine::CActor {
+public:
+    // VTable @ RVA 0x89E8 (subobject +0x0, 8 slots)
+    virtual ~CPlayer(); // [slot #0 | RVA 0x1F60 | 94%]
+    virtual float Function_0x24D0(float arg1) override; // [slot #1 | RVA 0x2530 | 75%]
+    virtual uint64_t Function_0x22C0(); // [slot #5 | RVA 0x22C0 | 75%]
+    virtual float Function_0x2110(float arg1); // [slot #6 | RVA 0x2110 | 75%]
+    virtual int32_t Function_0x2250(); // [slot #7 | RVA 0x2250 | 75%]
+
+public:
+    float field_0x28; // +0x28 | 4B access (2R/3W, ctor-init) | Type: High (SSE scalar float ops)
+    float field_0x2C; // +0x2C | 4B access (1R/1W, ctor-init) | Type: High (SSE scalar float ops)
+    int32_t field_0x30; // +0x30 | 4B access (1R/1W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    uint8_t pad_0x34[0x4];
+    double field_0x38; // +0x38 | 8B access (1R/1W) | Type: High (SSE scalar double ops)
+    void* field_0x40; // +0x40 | 8B access (1R/1W, ctor-init) | Type: High (Dereferenced pointer)
+    Engine::CWeaponSystem* field_0x48; // +0x48 | 8B access (1R/1W, ctor-init) | Type: High (Constructed object pointer stored)
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CPlayer, field_0x28) == 0x28, &quot;Offset mismatch for CPlayer::field_0x28&quot;);
+static_assert(offsetof(CPlayer, field_0x2C) == 0x2C, &quot;Offset mismatch for CPlayer::field_0x2C&quot;);
+static_assert(offsetof(CPlayer, field_0x30) == 0x30, &quot;Offset mismatch for CPlayer::field_0x30&quot;);
+static_assert(offsetof(CPlayer, field_0x38) == 0x38, &quot;Offset mismatch for CPlayer::field_0x38&quot;);
+static_assert(offsetof(CPlayer, field_0x40) == 0x40, &quot;Offset mismatch for CPlayer::field_0x40&quot;);
+static_assert(offsetof(CPlayer, field_0x48) == 0x48, &quot;Offset mismatch for CPlayer::field_0x48&quot;);
+static_assert(sizeof(CPlayer) == 0x50, &quot;Size mismatch for CPlayer&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CNPC</div><div><span class="badge b-high">Confidence 93%</span><span class="badge b-med">sizeof: 0x30</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x28</td><td>4B</td><td>int32_t</td><td>field_0x28</td><td>1R/1W in Constructor, Function_0x2230</td></tr>
+<tr><td>+0x2C</td><td>4B</td><td>float</td><td>field_0x2C</td><td>1R/2W in Constructor, Function_0x24F0</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CNPC.hpp)</summary><pre>// CNPC.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 93% [Identity 95%, VTable 94%, Size 95%, Layout 90%]
+// Mangled RTTI: .?AVCNPC@Engine@@
+// sizeof: 0x30 (48 bytes) — Sized operator delete in virtual destructor (0x1F30)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CActor.hpp&quot;
+
+namespace Engine {
+
+class CNPC : public Engine::CActor {
+public:
+    // VTable @ RVA 0x8A40 (subobject +0x0, 6 slots)
+    virtual ~CNPC(); // [slot #0 | RVA 0x1F30 | 94%]
+    virtual float Function_0x24D0(float arg1) override; // [slot #1 | RVA 0x24F0 | 75%]
+    virtual int32_t Function_0x2230(); // [slot #5 | RVA 0x2230 | 75%]
+
+public:
+    int32_t field_0x28; // +0x28 | 4B access (1R/1W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    float field_0x2C; // +0x2C | 4B access (1R/2W, ctor-init) | Type: High (SSE scalar float ops)
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CNPC, field_0x28) == 0x28, &quot;Offset mismatch for CNPC::field_0x28&quot;);
+static_assert(offsetof(CNPC, field_0x2C) == 0x2C, &quot;Offset mismatch for CNPC::field_0x2C&quot;);
+static_assert(sizeof(CNPC) == 0x30, &quot;Size mismatch for CNPC&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CPlayerController</div><div><span class="badge b-high">Confidence 91%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>8B</td><td>void*</td><td>field_0x8</td><td>1R/1W in Constructor, Function_0x2280</td></tr>
+<tr><td>+0x10</td><td>4B</td><td>float</td><td>field_0x10</td><td>1R/2W in Constructor, Function_0x2280</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CPlayerController.hpp)</summary><pre>// CPlayerController.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 91% [Identity 95%, VTable 94%, Size 95%, Layout 82%]
+// Mangled RTTI: .?AVCPlayerController@Engine@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x1F90)
+// Semantic Lead: String in CPlayerController: &quot;PlayerController::PossessPawn&quot;
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class CPlayerController {
+public:
+    // VTable @ RVA 0x8A88 (subobject +0x0, 2 slots)
+    virtual ~CPlayerController(); // [slot #0 | RVA 0x1F90 | 94%]
+    virtual uint64_t Function_0x2280(float arg1, float arg2); // [slot #1 | RVA 0x2280 | 75%]
+
+public:
+    void* field_0x8; // +0x8 | 8B access (1R/1W, ctor-init) | Type: High (Dereferenced pointer)
+    float field_0x10; // +0x10 | 4B access (1R/2W, ctor-init) | Type: High (SSE scalar float ops)
+    uint8_t pad_0x14[0x4]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CPlayerController, field_0x8) == 0x8, &quot;Offset mismatch for CPlayerController::field_0x8&quot;);
+static_assert(offsetof(CPlayerController, field_0x10) == 0x10, &quot;Offset mismatch for CPlayerController::field_0x10&quot;);
+static_assert(sizeof(CPlayerController) == 0x18, &quot;Size mismatch for CPlayerController&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CEntityManager</div><div><span class="badge b-high">Confidence 93%</span><span class="badge b-med">sizeof: 0x28</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>8B</td><td>Engine::CRenderer*</td><td>field_0x8</td><td>1R/1W in Constructor, Function_0x23B0</td></tr>
+<tr><td>+0x10</td><td>8B</td><td>Engine::CPlayer*</td><td>field_0x10</td><td>2R/2W in Constructor, Function_0x23B0</td></tr>
+<tr><td>+0x18</td><td>8B</td><td>Engine::CPlayerController*</td><td>field_0x18</td><td>1R/2W in Constructor, Function_0x23B0</td></tr>
+<tr><td>+0x20</td><td>4B</td><td>int32_t</td><td>field_0x20</td><td>4R/3W in Constructor, Function_0x2330</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CEntityManager.hpp)</summary><pre>// CEntityManager.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 93% [Identity 95%, VTable 94%, Size 95%, Layout 88%]
+// Mangled RTTI: .?AVCEntityManager@Engine@@
+// sizeof: 0x28 (40 bytes) — Sized operator delete in virtual destructor (0x1F00)
+// Semantic Lead: String in CEntityManager: &quot;[EntityManager] Initialized world registry&quot;
+// Semantic Lead: String in Function_0x23B0: &quot;[EntityManager] Spawning local CPlayer &amp; CPlayerController&quot;
+// Semantic Lead: String in Function_0x2330: &quot;[EntityManager] Spawning AI CNPC&quot;
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine { class CPlayer; }
+namespace Engine { class CPlayerController; }
+namespace Engine { class CRenderer; }
+
+namespace Engine {
+
+class CEntityManager {
+public:
+    // VTable @ RVA 0x8AD0 (subobject +0x0, 4 slots)
+    virtual ~CEntityManager(); // [slot #0 | RVA 0x1F00 | 94%]
+    virtual uint64_t Function_0x23B0(int32_t arg1); // [slot #1 | RVA 0x23B0 | 75%]
+    virtual void Function_0x2330(int32_t arg1); // [slot #2 | RVA 0x2330 | 75%]
+    virtual uint64_t Function_0x2460(float arg1); // [slot #3 | RVA 0x2460 | 75%]
+
+public:
+    Engine::CRenderer* field_0x8; // +0x8 | 8B access (1R/1W, ctor-init) | Type: High (Interprocedural ctor arg)
+    Engine::CPlayer* field_0x10; // +0x10 | 8B access (2R/2W, ctor-init) | Type: High (Constructed object pointer stored)
+    Engine::CPlayerController* field_0x18; // +0x18 | 8B access (1R/2W, ctor-init) | Type: High (Constructed object pointer stored)
+    int32_t field_0x20; // +0x20 | 4B access (4R/3W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    uint8_t pad_0x24[0x4]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CEntityManager, field_0x8) == 0x8, &quot;Offset mismatch for CEntityManager::field_0x8&quot;);
+static_assert(offsetof(CEntityManager, field_0x10) == 0x10, &quot;Offset mismatch for CEntityManager::field_0x10&quot;);
+static_assert(offsetof(CEntityManager, field_0x18) == 0x18, &quot;Offset mismatch for CEntityManager::field_0x18&quot;);
+static_assert(offsetof(CEntityManager, field_0x20) == 0x20, &quot;Offset mismatch for CEntityManager::field_0x20&quot;);
+static_assert(sizeof(CEntityManager) == 0x28, &quot;Size mismatch for CEntityManager&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::IRenderable</div><div><span class="badge b-high">Confidence 94%</span><span class="badge b-med">sizeof: 0x8</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (IRenderable.hpp)</summary><pre>// IRenderable.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 94% [Identity 95%, VTable 94%, Size 95%, Layout 90%]
+// Mangled RTTI: .?AVIRenderable@Engine@@
+// sizeof: 0x8 (8 bytes) — Sized operator delete in virtual destructor (0x20B0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class IRenderable {
+public:
+    // VTable @ RVA 0x8BA8 (subobject +0x0, 2 slots)
+    virtual ~IRenderable(); // [slot #0 | RVA 0x20B0 | 94%]
+    virtual void PureVirtual_1() = 0; // [slot #1 | RVA 0x4320 | 95%]
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::ISerializable</div><div><span class="badge b-high">Confidence 94%</span><span class="badge b-med">sizeof: 0x8</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (ISerializable.hpp)</summary><pre>// ISerializable.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 94% [Identity 95%, VTable 94%, Size 95%, Layout 90%]
+// Mangled RTTI: .?AVISerializable@Engine@@
+// sizeof: 0x8 (8 bytes) — Sized operator delete in virtual destructor (0x20E0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class ISerializable {
+public:
+    // VTable @ RVA 0x8BC8 (subobject +0x0, 2 slots)
+    virtual ~ISerializable(); // [slot #0 | RVA 0x20E0 | 94%]
+    virtual void PureVirtual_1() = 0; // [slot #1 | RVA 0x4320 | 95%]
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CStaticMeshComponent</div><div><span class="badge b-high">Confidence 88%</span><span class="badge b-med">sizeof: 0x38</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x28</td><td>4B</td><td>int32_t</td><td>field_0x28</td><td>1R/1W in Constructor, Function_0x2160</td></tr>
+<tr><td>+0x2C</td><td>4B</td><td>float</td><td>field_0x2C</td><td>0R/2W in Constructor, Function_0x2180</td></tr>
+<tr><td>+0x30</td><td>1B</td><td>bool</td><td>field_0x30</td><td>1R/1W in Constructor, Function_0x2180</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CStaticMeshComponent.hpp)</summary><pre>// CStaticMeshComponent.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 88% [Identity 95%, VTable 94%, Size 95%, Layout 68%]
+// Mangled RTTI: .?AVCStaticMeshComponent@Engine@@
+// sizeof: 0x38 (56 bytes) — Sized operator delete in virtual destructor (0x1FF0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CEntity.hpp&quot;
+#include &quot;IRenderable.hpp&quot;
+#include &quot;ISerializable.hpp&quot;
+
+namespace Engine {
+
+class CStaticMeshComponent : public Engine::CEntity, public Engine::IRenderable, public Engine::ISerializable {
+public:
+    // VTable @ RVA 0x8BE8 (subobject +0x0, 4 slots)
+    // VTable @ RVA 0x8C18 (subobject +0x18 for Engine::IRenderable, 2 slots)
+    // VTable @ RVA 0x8C38 (subobject +0x20 for Engine::ISerializable, 2 slots)
+    virtual ~CStaticMeshComponent(); // [slot #0 | RVA 0x1FF0 | 94%]
+    virtual float Function_0x2180(int32_t arg1); // [slot #1 | RVA 0x2180 | 75%]
+    virtual uint64_t Function_0x2160(); // [slot #1 | RVA 0x2160 | 75%]
+
+public:
+    int32_t field_0x28; // +0x28 | 4B access (1R/1W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    float field_0x2C; // +0x2C | 4B access (0R/2W, ctor-init) | Type: High (SSE scalar float ops)
+    bool field_0x30; // +0x30 | 1B access (1R/1W, ctor-init) | Type: Medium (0/1 byte flag)
+    uint8_t pad_0x31[0x7]; // Tail alignment/unreferenced bytes
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CDiamondResource</div><div><span class="badge b-high">Confidence 87%</span><span class="badge b-med">sizeof: 0x10</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>4B</td><td>int32_t</td><td>field_0x8</td><td>1R/1W in Constructor, Function_0x2260</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CDiamondResource.hpp)</summary><pre>// CDiamondResource.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 87% [Identity 95%, VTable 94%, Size 95%, Layout 62%]
+// Mangled RTTI: .?AVCDiamondResource@Engine@@
+// sizeof: 0x10 (16 bytes) — Sized operator delete in virtual destructor (0x1EA0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace Engine {
+
+class CDiamondResource {
+public:
+    // VTable @ RVA 0x8C58 (subobject +0x0, 2 slots)
+    virtual ~CDiamondResource(); // [slot #0 | RVA 0x1EA0 | 94%]
+    virtual int32_t Function_0x2260(); // [slot #1 | RVA 0x2260 | 75%]
+
+public:
+    int32_t field_0x8; // +0x8 | 4B access (1R/1W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    uint8_t pad_0xC[0x4]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(CDiamondResource, field_0x8) == 0x8, &quot;Offset mismatch for CDiamondResource::field_0x8&quot;);
+static_assert(sizeof(CDiamondResource) == 0x10, &quot;Size mismatch for CDiamondResource&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CStreamReader</div><div><span class="badge b-med">Confidence 69%</span><span class="badge b-med">sizeof: 0x28</span><span class="badge b-med">RTTI+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x10</td><td>4B</td><td>int32_t</td><td>field_0x10</td><td>2R/2W in Constructor, Function_0x22B0</td></tr>
+<tr><td>+0x20</td><td>4B</td><td>int32_t</td><td>field_0x20</td><td>1R/0W in Function_0x2260</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CStreamReader.hpp)</summary><pre>// CStreamReader.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 69% [Identity 95%, VTable 94%, Size 45%, Layout 52%]
+// Mangled RTTI: .?AVCStreamReader@Engine@@
+// sizeof: 0x28 (40 bytes) — Aligned upper bound of accessed fields/vptrs
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CDiamondResource.hpp&quot;
+
+namespace Engine {
+
+class CStreamReader : public virtual Engine::CDiamondResource {
+public:
+    // VTable @ RVA 0x8C78 (subobject +0x0, 1 slots)
+    // VTable @ RVA 0x8C90 (subobject +0x18, 2 slots)
+    virtual int32_t Function_0x22B0(int32_t arg1); // [slot #0 | RVA 0x22B0 | 75%]
+    virtual int32_t Function_0x2260(); // [slot #1 | RVA 0x2260 | 75%]
+
+public:
+    int32_t field_0x10; // +0x10 | 4B access (2R/2W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    int32_t field_0x20; // +0x20 | 4B access (1R/0W) | Type: Medium (32-bit GPR integer ops)
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CStreamWriter</div><div><span class="badge b-med">Confidence 69%</span><span class="badge b-med">sizeof: 0x28</span><span class="badge b-med">RTTI+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x10</td><td>4B</td><td>int32_t</td><td>field_0x10</td><td>2R/2W in Constructor, Function_0x25A0</td></tr>
+<tr><td>+0x20</td><td>4B</td><td>int32_t</td><td>field_0x20</td><td>1R/0W in Function_0x2260</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CStreamWriter.hpp)</summary><pre>// CStreamWriter.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 69% [Identity 95%, VTable 94%, Size 45%, Layout 52%]
+// Mangled RTTI: .?AVCStreamWriter@Engine@@
+// sizeof: 0x28 (40 bytes) — Aligned upper bound of accessed fields/vptrs
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CDiamondResource.hpp&quot;
+
+namespace Engine {
+
+class CStreamWriter : public virtual Engine::CDiamondResource {
+public:
+    // VTable @ RVA 0x8CB8 (subobject +0x0, 1 slots)
+    // VTable @ RVA 0x8CD0 (subobject +0x18, 2 slots)
+    virtual int32_t Function_0x25A0(int32_t arg1); // [slot #0 | RVA 0x25A0 | 75%]
+    virtual int32_t Function_0x2260(); // [slot #1 | RVA 0x2260 | 75%]
+
+public:
+    int32_t field_0x10; // +0x10 | 4B access (2R/2W, ctor-init) | Type: Medium (32-bit GPR integer ops)
+    int32_t field_0x20; // +0x20 | 4B access (1R/0W) | Type: Medium (32-bit GPR integer ops)
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">Engine::CBinaryArchive</div><div><span class="badge b-med">Confidence 71%</span><span class="badge b-med">sizeof: 0x48</span><span class="badge b-med">RTTI+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x40</td><td>4B</td><td>int32_t</td><td>field_0x40</td><td>1R/0W in Function_0x2260</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (CBinaryArchive.hpp)</summary><pre>// CBinaryArchive.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 71% [Identity 95%, VTable 94%, Size 45%, Layout 59%]
+// Mangled RTTI: .?AVCBinaryArchive@Engine@@
+// sizeof: 0x48 (72 bytes) — Aligned upper bound of accessed fields/vptrs
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;CStreamReader.hpp&quot;
+#include &quot;CStreamWriter.hpp&quot;
+
+namespace Engine {
+
+class CBinaryArchive : public Engine::CStreamReader, public Engine::CStreamWriter {
+public:
+    // VTable @ RVA 0x8CF8 (subobject +0x0, 2 slots)
+    // VTable @ RVA 0x8D18 (subobject +0x18 for Engine::CStreamWriter, 1 slots)
+    // VTable @ RVA 0x8D30 (subobject +0x38, 2 slots)
+    virtual uint64_t Function_0x2210(); // [slot #1 | RVA 0x2210 | 75%]
+    virtual int32_t Function_0x25A0(int32_t arg1); // [slot #0 | RVA 0x25A0 | 75%]
+    virtual int32_t Function_0x2260(); // [slot #1 | RVA 0x2260 | 75%]
+
+public:
+    int32_t field_0x40; // +0x40 | 4B access (1R/0W) | Type: Medium (32-bit GPR integer ops)
+};
+
+} // namespace Engine
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">type_info</div><div><span class="badge b-med">Confidence 75%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (type_info.hpp)</summary><pre>// type_info.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 75% [Identity 95%, VTable 94%, Size 95%, Layout 15%]
+// Mangled RTTI: .?AVtype_info@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x2820)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+class type_info {
+public:
+    // VTable @ RVA 0x8D88 (subobject +0x0, 1 slots)
+    virtual ~type_info(); // [slot #0 | RVA 0x2820 | 94%]
+
+public:
+    uint8_t pad_0x8[0x10]; // Tail alignment/unreferenced bytes
+};
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">std::exception</div><div><span class="badge b-med">Confidence 84%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Type</th><th>Name</th><th>Evidence</th></tr></thead><tbody>
+<tr><td>+0x8</td><td>8B</td><td>uint64_t</td><td>field_0x8</td><td>1R/0W in Function_0x30B0</td></tr>
+</tbody></table>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (exception.hpp)</summary><pre>// exception.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 84% [Identity 95%, VTable 94%, Size 95%, Layout 52%]
+// Mangled RTTI: .?AVexception@std@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x2FF0)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+
+namespace std {
+
+class exception {
+public:
+    // VTable @ RVA 0x8DB0 (subobject +0x0, 2 slots)
+    virtual ~exception(); // [slot #0 | RVA 0x2FF0 | 94%]
+    virtual uint64_t Function_0x30B0(); // [slot #1 | RVA 0x30B0 | 75%]
+
+public:
+    uint64_t field_0x8; // +0x8 | 8B access (1R/0W) | Type: Ambiguous 8B (uint64_t/int64_t/undereferenced ptr)
+    uint8_t pad_0x10[0x8]; // Tail alignment/unreferenced bytes
+};
+
+#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS
+#pragma warning(push)
+#pragma warning(disable : 4308 4644)
+static_assert(offsetof(exception, field_0x8) == 0x8, &quot;Offset mismatch for exception::field_0x8&quot;);
+static_assert(sizeof(exception) == 0x18, &quot;Size mismatch for exception&quot;);
+#pragma warning(pop)
+#endif
+
+} // namespace std
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">std::bad_alloc</div><div><span class="badge b-high">Confidence 94%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (bad_alloc.hpp)</summary><pre>// bad_alloc.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 94% [Identity 95%, VTable 94%, Size 95%, Layout 90%]
+// Mangled RTTI: .?AVbad_alloc@std@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x2F30)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;exception.hpp&quot;
+
+namespace std {
+
+class bad_alloc : public std::exception {
+public:
+    // VTable @ RVA 0x8DE8 (subobject +0x0, 2 slots)
+    virtual ~bad_alloc(); // [slot #0 | RVA 0x2F30 | 94%]
+};
+
+} // namespace std
+</pre></details>
+</div>
+<div class="cls-card">
+<div class="cls-hdr"><div class="cls-title">std::bad_array_new_length</div><div><span class="badge b-high">Confidence 94%</span><span class="badge b-med">sizeof: 0x18</span><span class="badge b-med">RTTI+SizedDelete+VTable</span></div></div>
+<details><summary style="cursor:pointer;color:var(--cyan);font-size:13px;">View Reconstructed Header (bad_array_new_length.hpp)</summary><pre>// bad_array_new_length.hpp — Reconstructed by ABI Archaeologist (Binary Intelligence Engine)
+// Binary: SampleGameEngine_stripped.dll | Overall: 94% [Identity 95%, VTable 94%, Size 95%, Layout 90%]
+// Mangled RTTI: .?AVbad_array_new_length@std@@
+// sizeof: 0x18 (24 bytes) — Sized operator delete in virtual destructor (0x2F90)
+#pragma once
+
+#include &lt;cstddef&gt;
+#include &lt;cstdint&gt;
+#include &quot;bad_alloc.hpp&quot;
+
+namespace std {
+
+class bad_array_new_length : public std::bad_alloc {
+public:
+    // VTable @ RVA 0x8E20 (subobject +0x0, 2 slots)
+    virtual ~bad_array_new_length(); // [slot #0 | RVA 0x2F90 | 94%]
+};
+
+} // namespace std
+</pre></details>
+</div>
+</body>
+</html>

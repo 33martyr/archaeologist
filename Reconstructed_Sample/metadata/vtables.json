@@ -1,0 +1,1114 @@
+{
+  "vtable_count": 25,
+  "vtables": [
+    {
+      "col_rva": "0x9520",
+      "for_base": "",
+      "owner_class": "Engine::CRenderer",
+      "rva": "0x8888",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CRenderer",
+          "params": "",
+          "raw_rva": "0x139D",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1FC0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2140",
+          "params": "int32_t arg1, int32_t arg2",
+          "raw_rva": "0x13DE",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x2140",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2240",
+          "params": "",
+          "raw_rva": "0x12F8",
+          "return_type": "float",
+          "slot": 2,
+          "target_rva": "0x2240",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2300",
+          "params": "float arg1",
+          "raw_rva": "0x133E",
+          "return_type": "void",
+          "slot": 3,
+          "target_rva": "0x2300",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x95A8",
+      "for_base": "",
+      "owner_class": "Engine::CWeaponSystem",
+      "rva": "0x8908",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CWeaponSystem",
+          "params": "",
+          "raw_rva": "0x1136",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2080",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x21B0",
+          "params": "float arg1",
+          "raw_rva": "0x1177",
+          "return_type": "bool",
+          "slot": 1,
+          "target_rva": "0x21B0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2200",
+          "params": "",
+          "raw_rva": "0x1122",
+          "return_type": "int32_t",
+          "slot": 2,
+          "target_rva": "0x2200",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9630",
+      "for_base": "",
+      "owner_class": "Engine::CEntity",
+      "rva": "0x8978",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CEntity",
+          "params": "",
+          "raw_rva": "0x10A5",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1ED0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x24D0",
+          "params": "float arg1",
+          "raw_rva": "0x1087",
+          "return_type": "float",
+          "slot": 1,
+          "target_rva": "0x24D0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2220",
+          "params": "",
+          "raw_rva": "0x11DB",
+          "return_type": "int32_t",
+          "slot": 2,
+          "target_rva": "0x2220",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2270",
+          "params": "",
+          "raw_rva": "0x117C",
+          "return_type": "int32_t",
+          "slot": 3,
+          "target_rva": "0x2270",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x96B8",
+      "for_base": "",
+      "owner_class": "Engine::CActor",
+      "rva": "0x89A8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CActor",
+          "params": "",
+          "raw_rva": "0x11E0",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1E40",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2490",
+          "params": "float arg1",
+          "raw_rva": "0x1311",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x2490",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2220",
+          "params": "",
+          "raw_rva": "0x11DB",
+          "return_type": "void",
+          "slot": 2,
+          "target_rva": "0x2220",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2270",
+          "params": "",
+          "raw_rva": "0x117C",
+          "return_type": "void",
+          "slot": 3,
+          "target_rva": "0x2270",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2310",
+          "params": "float arg1, float arg2, float arg3",
+          "raw_rva": "0x1168",
+          "return_type": "void",
+          "slot": 4,
+          "target_rva": "0x2310",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9748",
+      "for_base": "",
+      "owner_class": "Engine::CPlayer",
+      "rva": "0x89E8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CPlayer",
+          "params": "",
+          "raw_rva": "0x1064",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1F60",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2530",
+          "params": "float arg1",
+          "raw_rva": "0x1055",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x2530",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2220",
+          "params": "",
+          "raw_rva": "0x11DB",
+          "return_type": "void",
+          "slot": 2,
+          "target_rva": "0x2220",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2270",
+          "params": "",
+          "raw_rva": "0x117C",
+          "return_type": "void",
+          "slot": 3,
+          "target_rva": "0x2270",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2310",
+          "params": "",
+          "raw_rva": "0x1168",
+          "return_type": "void",
+          "slot": 4,
+          "target_rva": "0x2310",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x22C0",
+          "params": "",
+          "raw_rva": "0x1307",
+          "return_type": "uint64_t",
+          "slot": 5,
+          "target_rva": "0x22C0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2110",
+          "params": "float arg1",
+          "raw_rva": "0x11A9",
+          "return_type": "float",
+          "slot": 6,
+          "target_rva": "0x2110",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2250",
+          "params": "",
+          "raw_rva": "0x100F",
+          "return_type": "int32_t",
+          "slot": 7,
+          "target_rva": "0x2250",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x97E8",
+      "for_base": "",
+      "owner_class": "Engine::CNPC",
+      "rva": "0x8A40",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CNPC",
+          "params": "",
+          "raw_rva": "0x1023",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1F30",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x24F0",
+          "params": "float arg1",
+          "raw_rva": "0x119F",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x24F0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2220",
+          "params": "",
+          "raw_rva": "0x11DB",
+          "return_type": "void",
+          "slot": 2,
+          "target_rva": "0x2220",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2270",
+          "params": "",
+          "raw_rva": "0x117C",
+          "return_type": "void",
+          "slot": 3,
+          "target_rva": "0x2270",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2310",
+          "params": "",
+          "raw_rva": "0x1168",
+          "return_type": "void",
+          "slot": 4,
+          "target_rva": "0x2310",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2230",
+          "params": "",
+          "raw_rva": "0x10F5",
+          "return_type": "int32_t",
+          "slot": 5,
+          "target_rva": "0x2230",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9888",
+      "for_base": "",
+      "owner_class": "Engine::CPlayerController",
+      "rva": "0x8A88",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CPlayerController",
+          "params": "",
+          "raw_rva": "0x1159",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1F90",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2280",
+          "params": "float arg1, float arg2",
+          "raw_rva": "0x105A",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x2280",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9910",
+      "for_base": "",
+      "owner_class": "Engine::CEntityManager",
+      "rva": "0x8AD0",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CEntityManager",
+          "params": "",
+          "raw_rva": "0x10B4",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1F00",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x23B0",
+          "params": "int32_t arg1",
+          "raw_rva": "0x11F4",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x23B0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2330",
+          "params": "int32_t arg1",
+          "raw_rva": "0x13C5",
+          "return_type": "void",
+          "slot": 2,
+          "target_rva": "0x2330",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2460",
+          "params": "float arg1",
+          "raw_rva": "0x11C2",
+          "return_type": "uint64_t",
+          "slot": 3,
+          "target_rva": "0x2460",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9998",
+      "for_base": "",
+      "owner_class": "Engine::IRenderable",
+      "rva": "0x8BA8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~IRenderable",
+          "params": "",
+          "raw_rva": "0x1163",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x20B0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.95,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": true,
+          "name": "PureVirtual_1",
+          "params": "",
+          "raw_rva": "0x4320",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x4320",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9A20",
+      "for_base": "",
+      "owner_class": "Engine::ISerializable",
+      "rva": "0x8BC8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~ISerializable",
+          "params": "",
+          "raw_rva": "0x138E",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x20E0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.95,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": true,
+          "name": "PureVirtual_1",
+          "params": "",
+          "raw_rva": "0x4320",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x4320",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9AA8",
+      "for_base": "",
+      "owner_class": "Engine::CStaticMeshComponent",
+      "rva": "0x8BE8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CStaticMeshComponent",
+          "params": "",
+          "raw_rva": "0x1104",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1FF0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x24D0",
+          "params": "",
+          "raw_rva": "0x1087",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x24D0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2220",
+          "params": "",
+          "raw_rva": "0x11DB",
+          "return_type": "void",
+          "slot": 2,
+          "target_rva": "0x2220",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x2270",
+          "params": "",
+          "raw_rva": "0x117C",
+          "return_type": "void",
+          "slot": 3,
+          "target_rva": "0x2270",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9BB0",
+      "for_base": "Engine::IRenderable",
+      "owner_class": "Engine::CStaticMeshComponent",
+      "rva": "0x8C18",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": true,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CStaticMeshComponent",
+          "params": "",
+          "raw_rva": "0x10CD",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1FF0",
+          "this_adjust_offset": 24
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2180",
+          "params": "int32_t arg1",
+          "raw_rva": "0x1357",
+          "return_type": "float",
+          "slot": 1,
+          "target_rva": "0x2180",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 24
+    },
+    {
+      "col_rva": "0x9BE0",
+      "for_base": "Engine::ISerializable",
+      "owner_class": "Engine::CStaticMeshComponent",
+      "rva": "0x8C38",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": true,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CStaticMeshComponent",
+          "params": "",
+          "raw_rva": "0x1398",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1FF0",
+          "this_adjust_offset": 32
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2160",
+          "params": "",
+          "raw_rva": "0x13B6",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x2160",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 32
+    },
+    {
+      "col_rva": "0x9C10",
+      "for_base": "",
+      "owner_class": "Engine::CDiamondResource",
+      "rva": "0x8C58",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CDiamondResource",
+          "params": "",
+          "raw_rva": "0x11EA",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1EA0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2260",
+          "params": "",
+          "raw_rva": "0x102D",
+          "return_type": "int32_t",
+          "slot": 1,
+          "target_rva": "0x2260",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9C98",
+      "for_base": "",
+      "owner_class": "Engine::CStreamReader",
+      "rva": "0x8C78",
+      "slots": [
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x22B0",
+          "params": "int32_t arg1",
+          "raw_rva": "0x1235",
+          "return_type": "int32_t",
+          "slot": 0,
+          "target_rva": "0x22B0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9D58",
+      "for_base": "",
+      "owner_class": "Engine::CStreamReader",
+      "rva": "0x8C90",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CStreamReader",
+          "params": "",
+          "raw_rva": "0x12D5",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2020",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2260",
+          "params": "",
+          "raw_rva": "0x102D",
+          "return_type": "int32_t",
+          "slot": 1,
+          "target_rva": "0x2260",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 24
+    },
+    {
+      "col_rva": "0x9D88",
+      "for_base": "",
+      "owner_class": "Engine::CStreamWriter",
+      "rva": "0x8CB8",
+      "slots": [
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x25A0",
+          "params": "int32_t arg1",
+          "raw_rva": "0x1078",
+          "return_type": "int32_t",
+          "slot": 0,
+          "target_rva": "0x25A0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9E18",
+      "for_base": "",
+      "owner_class": "Engine::CStreamWriter",
+      "rva": "0x8CD0",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CStreamWriter",
+          "params": "",
+          "raw_rva": "0x1343",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2050",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2260",
+          "params": "",
+          "raw_rva": "0x102D",
+          "return_type": "int32_t",
+          "slot": 1,
+          "target_rva": "0x2260",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 24
+    },
+    {
+      "col_rva": "0x9E48",
+      "for_base": "",
+      "owner_class": "Engine::CBinaryArchive",
+      "rva": "0x8CF8",
+      "slots": [
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x22B0",
+          "params": "",
+          "raw_rva": "0x1235",
+          "return_type": "void",
+          "slot": 0,
+          "target_rva": "0x22B0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2210",
+          "params": "",
+          "raw_rva": "0x1375",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x2210",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0x9F28",
+      "for_base": "Engine::CStreamWriter",
+      "owner_class": "Engine::CBinaryArchive",
+      "rva": "0x8D18",
+      "slots": [
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x25A0",
+          "params": "int32_t arg1",
+          "raw_rva": "0x1078",
+          "return_type": "int32_t",
+          "slot": 0,
+          "target_rva": "0x25A0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 24
+    },
+    {
+      "col_rva": "0x9F58",
+      "for_base": "",
+      "owner_class": "Engine::CBinaryArchive",
+      "rva": "0x8D30",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~CBinaryArchive",
+          "params": "",
+          "raw_rva": "0x1127",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x1E70",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x2260",
+          "params": "",
+          "raw_rva": "0x102D",
+          "return_type": "int32_t",
+          "slot": 1,
+          "target_rva": "0x2260",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 56
+    },
+    {
+      "col_rva": "0x9F88",
+      "for_base": "",
+      "owner_class": "type_info",
+      "rva": "0x8D88",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~type_info",
+          "params": "",
+          "raw_rva": "0x1212",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2820",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0xA010",
+      "for_base": "",
+      "owner_class": "std::exception",
+      "rva": "0x8DB0",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~exception",
+          "params": "",
+          "raw_rva": "0x1221",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2FF0",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "Function_0x30B0",
+          "params": "",
+          "raw_rva": "0x13BB",
+          "return_type": "uint64_t",
+          "slot": 1,
+          "target_rva": "0x30B0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0xA198",
+      "for_base": "",
+      "owner_class": "std::bad_alloc",
+      "rva": "0x8DE8",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~bad_alloc",
+          "params": "",
+          "raw_rva": "0x1226",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2F30",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x30B0",
+          "params": "",
+          "raw_rva": "0x13BB",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x30B0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    },
+    {
+      "col_rva": "0xA098",
+      "for_base": "",
+      "owner_class": "std::bad_array_new_length",
+      "rva": "0x8E20",
+      "slots": [
+        {
+          "confidence": 0.94,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": false,
+          "is_pure_virtual": false,
+          "name": "~bad_array_new_length",
+          "params": "",
+          "raw_rva": "0x1181",
+          "return_type": "",
+          "slot": 0,
+          "target_rva": "0x2F90",
+          "this_adjust_offset": 0
+        },
+        {
+          "confidence": 0.75,
+          "is_adjustor_thunk": false,
+          "is_inherited_unmodified": true,
+          "is_pure_virtual": false,
+          "name": "Function_0x30B0",
+          "params": "",
+          "raw_rva": "0x13BB",
+          "return_type": "void",
+          "slot": 1,
+          "target_rva": "0x30B0",
+          "this_adjust_offset": 0
+        }
+      ],
+      "subobject_offset": 0
+    }
+  ]
+}

@@ -1,0 +1,202 @@
+cmake_minimum_required(VERSION 3.24)
+project(ABIArchaeologist VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Place all built binaries in build/bin for seamless DLL & sample resolution
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+foreach(OUTPUTCONFIG DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(TOUPPER ${OUTPUTCONFIG} OUTPUTCONFIG_UPPER)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${OUTPUTCONFIG_UPPER} "${CMAKE_BINARY_DIR}/bin")
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${OUTPUTCONFIG_UPPER} "${CMAKE_BINARY_DIR}/lib")
+    set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${OUTPUTCONFIG_UPPER} "${CMAKE_BINARY_DIR}/lib")
+endforeach()
+
+if(MSVC)
+    add_compile_options(/utf-8 /EHsc /MP /W4 /wd4100 /wd4201 /wd4458)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+endif()
+
+include(FetchContent)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
+set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
+
+# 1. nlohmann/json (lightweight release archive)
+FetchContent_Declare(
+    nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(nlohmann_json)
+
+# 2. Zydis x86/x64 disassembler
+set(ZYDIS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_DOXYGEN OFF CACHE BOOL "" FORCE)
+set(ZYDIS_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(ZYAN_FORCE_STATIC_CRT OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    zydis
+    GIT_REPOSITORY https://github.com/zyantific/zydis.git
+    GIT_TAG        v4.1.1
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(zydis)
+
+# 3. Dear ImGui (docking branch) for standalone GUI
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        v1.93.1-docking
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(imgui)
+
+add_library(imgui_dx11 STATIC
+    "${imgui_SOURCE_DIR}/imgui.cpp"
+    "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+    "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+    "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+    "${imgui_SOURCE_DIR}/imgui_demo.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
+    "${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp"
+)
+target_include_directories(imgui_dx11 PUBLIC
+    "${imgui_SOURCE_DIR}"
+    "${imgui_SOURCE_DIR}/backends"
+    "${imgui_SOURCE_DIR}/misc/cpp"
+)
+target_link_libraries(imgui_dx11 PUBLIC d3d11 dxgi d3dcompiler dwmapi)
+
+# 4. Locate Microsoft DIA SDK for native PDB enrichment & validation
+set(ARCHAEOLOGIST_HAS_DIA 0)
+set(DIA_SDK_CANDIDATES "")
+if(DEFINED ENV{VSINSTALLDIR})
+    list(APPEND DIA_SDK_CANDIDATES "$ENV{VSINSTALLDIR}/DIA SDK")
+endif()
+# Infer VS root from MSVC cl.exe path (.../VC/Tools/MSVC/<ver>/bin/Hostx64/x64/cl.exe)
+get_filename_component(_CL_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+get_filename_component(_VS_GUESS "${_CL_DIR}/../../../../../../.." ABSOLUTE)
+list(APPEND DIA_SDK_CANDIDATES "${_VS_GUESS}/DIA SDK")
+list(APPEND DIA_SDK_CANDIDATES
+    "C:/Program Files/Microsoft Visual Studio/18/Professional/DIA SDK"
+    "C:/Program Files/Microsoft Visual Studio/18/Community/DIA SDK"
+    "C:/Program Files/Microsoft Visual Studio/18/Enterprise/DIA SDK"
+    "C:/Program Files/Microsoft Visual Studio/2022/Professional/DIA SDK"
+    "C:/Program Files/Microsoft Visual Studio/2022/Community/DIA SDK"
+    "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/DIA SDK"
+)
+
+foreach(_CAND IN LISTS DIA_SDK_CANDIDATES)
+    if(EXISTS "${_CAND}/include/dia2.h" AND EXISTS "${_CAND}/lib/amd64/diaguids.lib")
+        set(DIA_SDK_DIR "${_CAND}")
+        set(ARCHAEOLOGIST_HAS_DIA 1)
+        break()
+    endif()
+endforeach()
+
+if(ARCHAEOLOGIST_HAS_DIA)
+    message(STATUS "ABI Archaeologist: Found Microsoft DIA SDK at ${DIA_SDK_DIR}")
+else()
+    message(WARNING "ABI Archaeologist: DIA SDK not found; building without native PDB reader.")
+endif()
+
+# 5. Core Reconstruction Engine Library
+add_library(archaeologist_core STATIC
+    src/core/model.cpp
+    src/core/pe_image.cpp
+    src/core/demangler.cpp
+    src/core/rtti_analyzer.cpp
+    src/core/disasm_analyzer.cpp
+    src/core/intelligence_analyzer.cpp
+    src/core/pdb_enricher.cpp
+    src/core/ida_importer.cpp
+    src/core/project_exporter.cpp
+    src/core/pipeline.cpp
+)
+target_include_directories(archaeologist_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_link_libraries(archaeologist_core PUBLIC
+    nlohmann_json::nlohmann_json
+    Zydis
+    dbghelp
+    ole32
+    oleaut32
+)
+target_compile_definitions(archaeologist_core PUBLIC
+    ARCHAEOLOGIST_HAS_DIA=${ARCHAEOLOGIST_HAS_DIA}
+)
+
+if(ARCHAEOLOGIST_HAS_DIA)
+    file(TO_CMAKE_PATH "${DIA_SDK_DIR}" DIA_SDK_DIR_NORM)
+    target_include_directories(archaeologist_core PRIVATE "${DIA_SDK_DIR_NORM}/include")
+    target_link_libraries(archaeologist_core PUBLIC "${DIA_SDK_DIR_NORM}/lib/amd64/diaguids.lib")
+    target_compile_definitions(archaeologist_core PRIVATE
+        ARCHAEOLOGIST_DIA_DLL_FALLBACK=L"${DIA_SDK_DIR_NORM}/bin/amd64/msdia140.dll"
+    )
+    if(EXISTS "${DIA_SDK_DIR_NORM}/bin/amd64/msdia140.dll")
+        add_custom_command(TARGET archaeologist_core POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${DIA_SDK_DIR_NORM}/bin/amd64/msdia140.dll"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/msdia140.dll"
+            COMMENT "Copying msdia140.dll for zero-registration PDB analysis"
+        )
+    endif()
+endif()
+
+# 6. CLI Executable
+add_executable(archaeologist-cli
+    src/cli/main_cli.cpp
+)
+target_link_libraries(archaeologist-cli PRIVATE archaeologist_core)
+
+# 7. Standalone Desktop GUI Application (Win32 + DirectX 11 + Dear ImGui Docking)
+add_executable(ABIArchaeologist WIN32
+    src/gui/main_win32_dx11.cpp
+    src/gui/app_ui.cpp
+    src/gui/class_graph_canvas.cpp
+)
+target_link_libraries(ABIArchaeologist PRIVATE
+    archaeologist_core
+    imgui_dx11
+    comdlg32
+    shell32
+)
+
+# 8. Sample Polymorphic C++20 Target Binary (for immediate testing & live GUI demo)
+add_library(SampleGameEngine SHARED
+    samples/sample_engine/sample_engine.cpp
+)
+if(MSVC)
+    target_compile_options(SampleGameEngine PRIVATE /GR /Zi /O2 /Ob0)
+    target_link_options(SampleGameEngine PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+endif()
+
+# Also copy a standalone "stripped" binary into bin/stripped/ without an adjacent PDB
+add_custom_command(TARGET SampleGameEngine POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SampleGameEngine>"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped/SampleGameEngine_stripped.dll"
+    COMMENT "Staging stripped sample binary for pure-binary reconstruction testing"
+)
+
+# 9. Automated End-to-End Test Suite
+enable_testing()
+add_executable(archaeologist-tests
+    tests/test_archaeologist.cpp
+)
+target_link_libraries(archaeologist-tests PRIVATE archaeologist_core)
+add_dependencies(archaeologist-tests SampleGameEngine archaeologist-cli)
+target_compile_definitions(archaeologist-tests PRIVATE
+    ARCHAEOLOGIST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+)
+add_test(NAME archaeologist_e2e_suite COMMAND archaeologist-tests)
