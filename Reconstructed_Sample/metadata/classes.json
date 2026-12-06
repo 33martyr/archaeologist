@@ -1,0 +1,842 @@
+{
+  "binary": "SampleGameEngine_stripped.dll",
+  "class_count": 19,
+  "classes": [
+    {
+      "bases": [],
+      "confidence": 0.8867499999999999,
+      "fields": [
+        {
+          "confidence": 0.48,
+          "evidence": "0R/2W in Constructor, Function_0x2140",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.48,
+          "evidence": "0R/2W in Constructor, Function_0x2140",
+          "name": "field_0xC",
+          "offset": 12,
+          "offset_hex": "0xC",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.9,
+          "evidence": "1R/2W in Constructor, Function_0x2240",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.54,
+          "evidence": "1R/2W in Constructor, Function_0x2140",
+          "name": "field_0x18",
+          "offset": 24,
+          "offset_hex": "0x18",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "uint64_t"
+        }
+      ],
+      "header": "CRenderer.hpp",
+      "key": ".?AVCRenderer@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CRenderer",
+      "rtti_name": ".?AVCRenderer@Engine@@",
+      "short_name": "CRenderer",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1FC0)",
+      "sizeof": 32,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.9044166666666666,
+      "fields": [
+        {
+          "confidence": 0.82,
+          "evidence": "2R/2W in Constructor, Function_0x21B0",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.92,
+          "evidence": "1R/3W in Constructor, Function_0x21B0",
+          "name": "field_0xC",
+          "offset": 12,
+          "offset_hex": "0xC",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.65,
+          "evidence": "0R/1W in Constructor",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        }
+      ],
+      "header": "CWeaponSystem.hpp",
+      "key": ".?AVCWeaponSystem@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CWeaponSystem",
+      "rtti_name": ".?AVCWeaponSystem@Engine@@",
+      "short_name": "CWeaponSystem",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x2080)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.8935729166666666,
+      "fields": [
+        {
+          "confidence": 0.54,
+          "evidence": "1R/2W in Constructor, Function_0x24D0",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "uint64_t"
+        },
+        {
+          "confidence": 0.72,
+          "evidence": "1R/1W in Constructor, Function_0x2220",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.74,
+          "evidence": "2R/1W in Constructor, Function_0x2270",
+          "name": "field_0x14",
+          "offset": 20,
+          "offset_hex": "0x14",
+          "size": 1,
+          "sources": "Disasm",
+          "type": "bool"
+        }
+      ],
+      "header": "CEntity.hpp",
+      "key": ".?AVCEntity@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CEntity",
+      "rtti_name": ".?AVCEntity@Engine@@",
+      "short_name": "CEntity",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1ED0)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CEntity",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.9149583333333333,
+      "fields": [
+        {
+          "confidence": 0.92,
+          "evidence": "1R/3W in Constructor, Function_0x2310",
+          "name": "field_0x18",
+          "offset": 24,
+          "offset_hex": "0x18",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.85,
+          "evidence": "0R/2W in Constructor, Function_0x2310",
+          "name": "field_0x1C",
+          "offset": 28,
+          "offset_hex": "0x1C",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.85,
+          "evidence": "0R/2W in Constructor, Function_0x2310",
+          "name": "field_0x20",
+          "offset": 32,
+          "offset_hex": "0x20",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        }
+      ],
+      "header": "CActor.hpp",
+      "key": ".?AVCActor@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CActor",
+      "rtti_name": ".?AVCActor@Engine@@",
+      "short_name": "CActor",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1E40)",
+      "sizeof": 40,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CActor",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": false,
+          "is_virtual": false,
+          "name": "Engine::CEntity",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.9286249999999999,
+      "fields": [
+        {
+          "confidence": 0.92,
+          "evidence": "2R/3W in Constructor, Function_0x2110",
+          "name": "field_0x28",
+          "offset": 40,
+          "offset_hex": "0x28",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.85,
+          "evidence": "1R/1W in Constructor, Function_0x2530",
+          "name": "field_0x2C",
+          "offset": 44,
+          "offset_hex": "0x2C",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.72,
+          "evidence": "1R/1W in Constructor, Function_0x2250",
+          "name": "field_0x30",
+          "offset": 48,
+          "offset_hex": "0x30",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.85,
+          "evidence": "1R/1W in Function_0x2530",
+          "name": "field_0x38",
+          "offset": 56,
+          "offset_hex": "0x38",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "double"
+        },
+        {
+          "confidence": 0.84,
+          "evidence": "1R/1W in Constructor, Function_0x22C0",
+          "name": "field_0x40",
+          "offset": 64,
+          "offset_hex": "0x40",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "void*"
+        },
+        {
+          "confidence": 0.92,
+          "evidence": "1R/1W in Constructor, Function_0x2530",
+          "name": "field_0x48",
+          "offset": 72,
+          "offset_hex": "0x48",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "Engine::CWeaponSystem*"
+        }
+      ],
+      "header": "CPlayer.hpp",
+      "key": ".?AVCPlayer@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CPlayer",
+      "rtti_name": ".?AVCPlayer@Engine@@",
+      "short_name": "CPlayer",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1F60)",
+      "sizeof": 80,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CActor",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": false,
+          "is_virtual": false,
+          "name": "Engine::CEntity",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.934375,
+      "fields": [
+        {
+          "confidence": 0.72,
+          "evidence": "1R/1W in Constructor, Function_0x2230",
+          "name": "field_0x28",
+          "offset": 40,
+          "offset_hex": "0x28",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.9,
+          "evidence": "1R/2W in Constructor, Function_0x24F0",
+          "name": "field_0x2C",
+          "offset": 44,
+          "offset_hex": "0x2C",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        }
+      ],
+      "header": "CNPC.hpp",
+      "key": ".?AVCNPC@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CNPC",
+      "rtti_name": ".?AVCNPC@Engine@@",
+      "short_name": "CNPC",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1F30)",
+      "sizeof": 48,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.9144999999999999,
+      "fields": [
+        {
+          "confidence": 0.84,
+          "evidence": "1R/1W in Constructor, Function_0x2280",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "void*"
+        },
+        {
+          "confidence": 0.9,
+          "evidence": "1R/2W in Constructor, Function_0x2280",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        }
+      ],
+      "header": "CPlayerController.hpp",
+      "key": ".?AVCPlayerController@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CPlayerController",
+      "rtti_name": ".?AVCPlayerController@Engine@@",
+      "short_name": "CPlayerController",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1F90)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.9313125,
+      "fields": [
+        {
+          "confidence": 0.9,
+          "evidence": "1R/1W in Constructor, Function_0x23B0",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "Engine::CRenderer*"
+        },
+        {
+          "confidence": 0.92,
+          "evidence": "2R/2W in Constructor, Function_0x23B0",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "Engine::CPlayer*"
+        },
+        {
+          "confidence": 0.92,
+          "evidence": "1R/2W in Constructor, Function_0x23B0",
+          "name": "field_0x18",
+          "offset": 24,
+          "offset_hex": "0x18",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "Engine::CPlayerController*"
+        },
+        {
+          "confidence": 0.82,
+          "evidence": "4R/3W in Constructor, Function_0x2330",
+          "name": "field_0x20",
+          "offset": 32,
+          "offset_hex": "0x20",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        }
+      ],
+      "header": "CEntityManager.hpp",
+      "key": ".?AVCEntityManager@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CEntityManager",
+      "rtti_name": ".?AVCEntityManager@Engine@@",
+      "short_name": "CEntityManager",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1F00)",
+      "sizeof": 40,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.9354999999999999,
+      "fields": [],
+      "header": "IRenderable.hpp",
+      "key": ".?AVIRenderable@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::IRenderable",
+      "rtti_name": ".?AVIRenderable@Engine@@",
+      "short_name": "IRenderable",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x20B0)",
+      "sizeof": 8,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.9354999999999999,
+      "fields": [],
+      "header": "ISerializable.hpp",
+      "key": ".?AVISerializable@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::ISerializable",
+      "rtti_name": ".?AVISerializable@Engine@@",
+      "short_name": "ISerializable",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x20E0)",
+      "sizeof": 8,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CEntity",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::IRenderable",
+          "offset": 24
+        },
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::ISerializable",
+          "offset": 32
+        }
+      ],
+      "confidence": 0.8796562499999999,
+      "fields": [
+        {
+          "confidence": 0.72,
+          "evidence": "1R/1W in Constructor, Function_0x2160",
+          "name": "field_0x28",
+          "offset": 40,
+          "offset_hex": "0x28",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.85,
+          "evidence": "0R/2W in Constructor, Function_0x2180",
+          "name": "field_0x2C",
+          "offset": 44,
+          "offset_hex": "0x2C",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "float"
+        },
+        {
+          "confidence": 0.74,
+          "evidence": "1R/1W in Constructor, Function_0x2180",
+          "name": "field_0x30",
+          "offset": 48,
+          "offset_hex": "0x30",
+          "size": 1,
+          "sources": "Disasm",
+          "type": "bool"
+        }
+      ],
+      "header": "CStaticMeshComponent.hpp",
+      "key": ".?AVCStaticMeshComponent@Engine@@",
+      "multiple_inheritance": true,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CStaticMeshComponent",
+      "rtti_name": ".?AVCStaticMeshComponent@Engine@@",
+      "short_name": "CStaticMeshComponent",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1FF0)",
+      "sizeof": 56,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.8657499999999999,
+      "fields": [
+        {
+          "confidence": 0.72,
+          "evidence": "1R/1W in Constructor, Function_0x2260",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        }
+      ],
+      "header": "CDiamondResource.hpp",
+      "key": ".?AVCDiamondResource@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CDiamondResource",
+      "rtti_name": ".?AVCDiamondResource@Engine@@",
+      "short_name": "CDiamondResource",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x1EA0)",
+      "sizeof": 16,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": true,
+          "name": "Engine::CDiamondResource",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.6910625,
+      "fields": [
+        {
+          "confidence": 0.82,
+          "evidence": "2R/2W in Constructor, Function_0x22B0",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.67,
+          "evidence": "1R/0W in Function_0x2260",
+          "name": "field_0x20",
+          "offset": 32,
+          "offset_hex": "0x20",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        }
+      ],
+      "header": "CStreamReader.hpp",
+      "key": ".?AVCStreamReader@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CStreamReader",
+      "rtti_name": ".?AVCStreamReader@Engine@@",
+      "short_name": "CStreamReader",
+      "size_confidence": 0.68,
+      "size_source": "Aligned upper bound of accessed fields/vptrs",
+      "sizeof": 40,
+      "sources": "RTTI+VTable",
+      "virtual_inheritance": true
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": true,
+          "name": "Engine::CDiamondResource",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.6910625,
+      "fields": [
+        {
+          "confidence": 0.82,
+          "evidence": "2R/2W in Constructor, Function_0x25A0",
+          "name": "field_0x10",
+          "offset": 16,
+          "offset_hex": "0x10",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        },
+        {
+          "confidence": 0.67,
+          "evidence": "1R/0W in Function_0x2260",
+          "name": "field_0x20",
+          "offset": 32,
+          "offset_hex": "0x20",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        }
+      ],
+      "header": "CStreamWriter.hpp",
+      "key": ".?AVCStreamWriter@Engine@@",
+      "multiple_inheritance": false,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CStreamWriter",
+      "rtti_name": ".?AVCStreamWriter@Engine@@",
+      "short_name": "CStreamWriter",
+      "size_confidence": 0.68,
+      "size_source": "Aligned upper bound of accessed fields/vptrs",
+      "sizeof": 40,
+      "sources": "RTTI+VTable",
+      "virtual_inheritance": true
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CStreamReader",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": false,
+          "is_virtual": true,
+          "name": "Engine::CDiamondResource",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "Engine::CStreamWriter",
+          "offset": 24
+        },
+        {
+          "access": "public",
+          "is_direct": false,
+          "is_virtual": true,
+          "name": "Engine::CDiamondResource",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.708875,
+      "fields": [
+        {
+          "confidence": 0.67,
+          "evidence": "1R/0W in Function_0x2260",
+          "name": "field_0x40",
+          "offset": 64,
+          "offset_hex": "0x40",
+          "size": 4,
+          "sources": "Disasm",
+          "type": "int32_t"
+        }
+      ],
+      "header": "CBinaryArchive.hpp",
+      "key": ".?AVCBinaryArchive@Engine@@",
+      "multiple_inheritance": true,
+      "namespace": "Engine",
+      "qualified_name": "Engine::CBinaryArchive",
+      "rtti_name": ".?AVCBinaryArchive@Engine@@",
+      "short_name": "CBinaryArchive",
+      "size_confidence": 0.68,
+      "size_source": "Aligned upper bound of accessed fields/vptrs",
+      "sizeof": 72,
+      "sources": "RTTI+VTable",
+      "virtual_inheritance": true
+    },
+    {
+      "bases": [],
+      "confidence": 0.7479999999999999,
+      "fields": [],
+      "header": "type_info.hpp",
+      "key": ".?AVtype_info@@",
+      "multiple_inheritance": false,
+      "namespace": "",
+      "qualified_name": "type_info",
+      "rtti_name": ".?AVtype_info@@",
+      "short_name": "type_info",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x2820)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [],
+      "confidence": 0.841,
+      "fields": [
+        {
+          "confidence": 0.54,
+          "evidence": "1R/0W in Function_0x30B0",
+          "name": "field_0x8",
+          "offset": 8,
+          "offset_hex": "0x8",
+          "size": 8,
+          "sources": "Disasm",
+          "type": "uint64_t"
+        }
+      ],
+      "header": "exception.hpp",
+      "key": ".?AVexception@std@@",
+      "multiple_inheritance": false,
+      "namespace": "std",
+      "qualified_name": "std::exception",
+      "rtti_name": ".?AVexception@std@@",
+      "short_name": "exception",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x2FF0)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "std::exception",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.9354999999999999,
+      "fields": [],
+      "header": "bad_alloc.hpp",
+      "key": ".?AVbad_alloc@std@@",
+      "multiple_inheritance": false,
+      "namespace": "std",
+      "qualified_name": "std::bad_alloc",
+      "rtti_name": ".?AVbad_alloc@std@@",
+      "short_name": "bad_alloc",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x2F30)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    },
+    {
+      "bases": [
+        {
+          "access": "public",
+          "is_direct": true,
+          "is_virtual": false,
+          "name": "std::bad_alloc",
+          "offset": 0
+        },
+        {
+          "access": "public",
+          "is_direct": false,
+          "is_virtual": false,
+          "name": "std::exception",
+          "offset": 0
+        }
+      ],
+      "confidence": 0.9354999999999999,
+      "fields": [],
+      "header": "bad_array_new_length.hpp",
+      "key": ".?AVbad_array_new_length@std@@",
+      "multiple_inheritance": false,
+      "namespace": "std",
+      "qualified_name": "std::bad_array_new_length",
+      "rtti_name": ".?AVbad_array_new_length@std@@",
+      "short_name": "bad_array_new_length",
+      "size_confidence": 0.95,
+      "size_source": "Sized operator delete in virtual destructor (0x2F90)",
+      "sizeof": 24,
+      "sources": "RTTI+SizedDelete+VTable",
+      "virtual_inheritance": false
+    }
+  ],
+  "image_base": "0x80000000"
+}
