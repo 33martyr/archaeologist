@@ -4,6 +4,7 @@
 #include "archaeologist/intelligence_analyzer.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/rtti_analyzer.hpp"
+#include "archaeologist/security_surface.hpp"
 
 #include <chrono>
 
@@ -46,6 +47,7 @@ bool AnalysisPipeline::run(const PipelineOptions& opts, AnalysisSession& session
     RTTIAnalyzer::analyze(pe_, session);
     DisasmAnalyzer::analyze(pe_, session);
     IntelligenceAnalyzer::analyze(pe_, session);
+    SecuritySurfaceAnalyzer::analyze(pe_, session);
 
     std::filesystem::path pdb_to_use = opts.pdb_path;
     if (pdb_to_use.empty() && opts.auto_load_adjacent_pdb) {

@@ -1,5 +1,7 @@
 #include "archaeologist/benchmark_engine.hpp"
+#include "archaeologist/binary_evolution_differ.hpp"
 #include "archaeologist/ida_importer.hpp"
+#include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
@@ -24,10 +26,13 @@ void print_usage() {
     std::cout <<
         "ABI Archaeologist CLI — C++ Binary Intelligence, Calibration & Reconstruction Engine\n\n"
         "Usage:\n"
-        "  archaeologist-cli <binary.dll|exe> [options]\n"
+        "  archaeologist-cli <binary.dll|exe|sys> [options]\n"
+        "  archaeologist-cli <v1.dll> --diff <v2.dll> [-o <diff_report_dir>]\n"
         "  archaeologist-cli --benchmark [-o <report_dir>] [--benchmark-real <extra.dll>]\n\n"
         "Options:\n"
-        "  -o, --out <dir>           Output folder for reconstructed C++20 project or benchmark reports\n"
+        "  -o, --out <dir|file>      Output folder for project / diff / benchmark reports, or patched PE path\n"
+        "  --diff <updated_pe>       Run Architecture-Aware Binary Evolution & ABI Drift comparison (v1 -> v2)\n"
+        "  --apply-patch <manifest>  Apply SHA-256-verified .archpatch manifest to <binary> and write to -o <file>\n"
         "  --benchmark               Run multi-regime compiler corpus + calibration + real-world DLL benchmark\n"
         "  --benchmark-real <dll>    Include an additional unfamiliar real-world PE binary in --benchmark\n"
         "  --pdb <file.pdb>          Validate & enrich reconstruction with PDB ground-truth symbols\n"
@@ -53,6 +58,8 @@ int main(int argc, char** argv) {
     std::filesystem::path out_dir;
     std::filesystem::path session_path;
     std::filesystem::path validate_only_pdb;
+    std::filesystem::path diff_target_path;
+    std::filesystem::path patch_manifest_path;
     std::vector<std::filesystem::path> extra_real_binaries;
     bool run_benchmark = false;
     bool do_export = true;
@@ -66,6 +73,10 @@ int main(int argc, char** argv) {
             run_benchmark = true;
         } else if (arg == "--benchmark-real" && i + 1 < argc) {
             extra_real_binaries.emplace_back(argv[++i]);
+        } else if (arg == "--diff" && i + 1 < argc) {
+            diff_target_path = argv[++i];
+        } else if (arg == "--apply-patch" && i + 1 < argc) {
+            patch_manifest_path = argv[++i];
         } else if ((arg == "-o" || arg == "--out") && i + 1 < argc) {
             out_dir = argv[++i];
         } else if (arg == "--pdb" && i + 1 < argc) {
@@ -131,7 +142,24 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (out_dir.empty()) out_dir = "Reconstructed";
+    if (!patch_manifest_path.empty()) {
+        if (pipe_opts.binary_path.empty() || out_dir.empty()) {
+            std::cerr << "Usage: archaeologist-cli <source_pe> --apply-patch <manifest.archpatch> -o <patched_output_pe>\n";
+            return 1;
+        }
+        archaeologist::PatchManifest manifest;
+        std::string err;
+        if (!archaeologist::ControlledPatchLab::load_manifest(patch_manifest_path, manifest, &err) ||
+            !archaeologist::ControlledPatchLab::apply_manifest(pipe_opts.binary_path, manifest, out_dir, &err)) {
+            std::cerr << "Controlled Patch Lab error: " << err << "\n";
+            return 2;
+        }
+        std::cout << "[Patch Lab] Verified SHA-256 & applied " << manifest.hunks.size()
+                  << " hunk(s) -> " << out_dir.string() << "\n";
+        return 0;
+    }
+
+    if (out_dir.empty()) out_dir = diff_target_path.empty() ? "Reconstructed" : "EvolutionDiff";
 
     if (pipe_opts.binary_path.empty()) {
         std::cerr << "Error: Missing input binary path.\n";
@@ -146,6 +174,28 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    if (!diff_target_path.empty()) {
+        archaeologist::AnalysisPipeline pipe_b;
+        archaeologist::AnalysisSession session_b;
+        archaeologist::PipelineOptions opts_b;
+        opts_b.binary_path = diff_target_path;
+        opts_b.auto_load_adjacent_pdb = false;
+        if (!pipe_b.run(opts_b, session_b, &err)) {
+            std::cerr << "Updated binary analysis failed: " << err << "\n";
+            return 2;
+        }
+        const auto evo = archaeologist::BinaryEvolutionDiffer::compare(session, session_b);
+        std::cout << archaeologist::BinaryEvolutionDiffer::format_markdown_report(evo) << "\n";
+        if (do_export) {
+            if (!archaeologist::BinaryEvolutionDiffer::write_reports(evo, out_dir, &err)) {
+                std::cerr << "Failed writing evolution diff reports: " << err << "\n";
+                return 4;
+            }
+            std::cout << "[Evolution Diff Saved] " << (out_dir / "evolution_report.md").string()
+                      << " & " << (out_dir / "evolution_diff.json").string() << "\n";
+        }
+        return 0;
+    }
     if (!validate_only_pdb.empty()) {
         archaeologist::PdbOptions vopts;
         vopts.validate_binary_inference = true;
@@ -212,6 +262,40 @@ int main(int argc, char** argv) {
                     archaeologist::format_rva_hex(s.rva).c_str(), s.category.c_str(),
                     s.value.c_str(), s.xref_func_rvas.size());
         if (++str_printed >= 8) break;
+    }
+
+    if (session.model.security.evaluated) {
+        const auto& sec = session.model.security;
+        std::cout << "\n=== 5. Security Surface & Driver Intelligence ("
+                  << archaeologist::format_binary_role(sec.driver.role) << ") ===\n";
+        for (const auto& m : sec.mitigations) {
+            std::printf("  [Mitigation] %-28s : %-30s | %s\n",
+                        m.name.c_str(), m.status.c_str(), m.structural_evidence.c_str());
+        }
+        if (sec.driver.is_kernel_driver() || !sec.driver.dispatch_slots.empty() || !sec.driver.ioctls.empty()) {
+            std::printf("  [DriverEntry] Raw Entry: %-8s -> Unwrapped DriverEntry: %-8s | Unload: %s\n",
+                        archaeologist::format_rva_hex(sec.driver.raw_entry_rva).c_str(),
+                        archaeologist::format_rva_hex(sec.driver.real_driver_entry_rva).c_str(),
+                        archaeologist::format_rva_hex(sec.driver.driver_unload_rva).c_str());
+            for (const auto& di : sec.driver.device_interfaces) {
+                std::printf("  [Device Lead] %-26s : %s (xref fn %s)\n",
+                            di.kind.c_str(), di.path.c_str(),
+                            archaeologist::format_rva_hex(di.xref_func_rva).c_str());
+            }
+            for (const auto& io : sec.driver.ioctls) {
+                std::printf("  [IOCTL %-10s] %-16s | %-22s | Handler %s (cmp @ %s)\n",
+                            archaeologist::format_rva_hex(io.ioctl_code).c_str(),
+                            io.transfer_method.c_str(), io.required_access.c_str(),
+                            archaeologist::format_rva_hex(io.handler_func_rva).c_str(),
+                            archaeologist::format_rva_hex(io.cmp_insn_rva).c_str());
+            }
+        }
+        size_t cap_printed = 0;
+        for (const auto& c : sec.capabilities) {
+            std::printf("  [Capability] [%-25s] %s (%s)\n",
+                        c.category.c_str(), c.capability.c_str(), c.evidence.c_str());
+            if (++cap_printed >= 10) break;
+        }
     }
 
     if (session.pdb_validation.evaluated) {

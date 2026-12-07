@@ -119,6 +119,9 @@ add_library(archaeologist_core STATIC
     src/core/ida_importer.cpp
     src/core/project_exporter.cpp
     src/core/benchmark_engine.cpp
+    src/core/security_surface.cpp
+    src/core/binary_evolution_differ.cpp
+    src/core/patch_lab.cpp
     src/core/pipeline.cpp
 )
 target_include_directories(archaeologist_core PUBLIC
@@ -128,6 +131,7 @@ target_link_libraries(archaeologist_core PUBLIC
     nlohmann_json::nlohmann_json
     Zydis
     dbghelp
+    bcrypt
     ole32
     oleaut32
 )
@@ -229,13 +233,43 @@ if(MSVC)
     set(CORPUS_TARGETS Corpus_Od_Debug Corpus_O1_Size Corpus_O2_Inlined Corpus_LTCG Corpus_NoRTTI)
 endif()
 
+# 8C. v3 Evolution & Security Surface Fixtures (Engine v2.0, WDM Mock Driver .sys, and Native User-Mode NT .exe)
+add_library(SampleGameEngine_v2 SHARED
+    samples/sample_engine/sample_engine_v2.cpp
+)
+if(MSVC)
+    target_compile_options(SampleGameEngine_v2 PRIVATE /GR /Zi /O2 /Ob0)
+    target_link_options(SampleGameEngine_v2 PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+endif()
+add_custom_command(TARGET SampleGameEngine_v2 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:SampleGameEngine_v2>"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped/SampleGameEngine_v2_stripped.dll"
+)
+
+set(SECURITY_FIXTURE_TARGETS SampleGameEngine_v2)
+if(MSVC)
+    add_library(SampleMockDriver SHARED samples/mock_driver/mock_driver.cpp)
+    set_target_properties(SampleMockDriver PROPERTIES SUFFIX ".sys")
+    target_compile_options(SampleMockDriver PRIVATE /GS- /O2 /Ob0 /Zl)
+    target_link_options(SampleMockDriver PRIVATE /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:GsDriverEntry /OPT:NOREF /OPT:NOICF)
+
+    add_executable(SampleNativeUserNT samples/mock_driver/native_user_nt.cpp)
+    target_compile_options(SampleNativeUserNT PRIVATE /GS- /O2 /Ob0 /Zl)
+    target_link_options(SampleNativeUserNT PRIVATE /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:NativeProcessStartup /OPT:NOREF)
+    target_link_libraries(SampleNativeUserNT PRIVATE ntdll)
+
+    list(APPEND SECURITY_FIXTURE_TARGETS SampleMockDriver SampleNativeUserNT)
+endif()
+
 # 9. Automated End-to-End Test Suite
 enable_testing()
 add_executable(archaeologist-tests
     tests/test_archaeologist.cpp
 )
 target_link_libraries(archaeologist-tests PRIVATE archaeologist_core)
-add_dependencies(archaeologist-tests SampleGameEngine ${CORPUS_TARGETS} archaeologist-cli)
+add_dependencies(archaeologist-tests SampleGameEngine ${CORPUS_TARGETS} ${SECURITY_FIXTURE_TARGETS} archaeologist-cli)
 target_compile_definitions(archaeologist-tests PRIVATE
     ARCHAEOLOGIST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
     ARCHAEOLOGIST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

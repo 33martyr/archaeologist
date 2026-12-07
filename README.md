@@ -3,11 +3,13 @@
 [![Windows CI](https://github.com/33martyr/archaeologist/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**C++ Binary Intelligence & Layout Reconstruction Engine for Windows PE Binaries (`x64` / `x86`)**
+**C++ Binary Intelligence, Security Surface & Architecture Evolution Platform for Windows PE Binaries (`x64` / `x86`)**
 
-ABI Archaeologist is a standalone **C++20** static binary intelligence engine, interactive reverse-engineering workbench (`Win32` + `DirectX 11` + `Dear ImGui Docking`), empirical PDB calibration runner, and compilable C++20 SDK generator.
+ABI Archaeologist is a standalone **C++20** static binary intelligence platform, interactive reverse-engineering workbench (`Win32` + `DirectX 11` + `Dear ImGui Docking`), architecture-aware binary differ, security surface & driver inspector, and compilable C++20 SDK generator.
 
-Rather than attempting lossy pseudocode decompilation or confidently inventing fields that machine code does not prove, ABI Archaeologist takes an **evidence-first** approach to **architectural recovery**: mapping how classes and subsystems inherit, construct, and hold pointers to one another; attributing vtables (both with MSVC RTTI and under `/GR-` no-RTTI); tracking observed `[this + offset]` instruction accesses separately from inferred C++ types; and calibrating every confidence score against ground-truth PDB symbols.
+> **Positioning:** *IDA tells you what is inside a binary. ABI Archaeologist tells you how the software is put together, what security surface it exposes, and how its architecture changes across releases.*
+
+Rather than attempting lossy pseudocode decompilation or confidently inventing fields that machine code does not prove, ABI Archaeologist takes an **evidence-first** approach across five pillars: **Architecture Intelligence**, **Binary Evolution Intelligence**, **Security Surface & Driver Intelligence**, **Evidence Intelligence**, and **Bidirectional IDA Pro Interoperability**.
 
 ![ABI Archaeologist Interactive Walkthrough](docs/media/demo.gif)
 
@@ -91,6 +93,27 @@ Recovering C++ architecture from optimized machine code is fundamentally lossy. 
 | **Where is this class constructed or used?** | **Cross-Reference (Xref) Intelligence** + right-click graph navigation | 1-click jump from graph wires, node context menus, or Xref rows directly to annotated Zydis assembly |
 | **What leads should I inspect first?** | **Semantic Discovery** (ranked strings, typed `.data` singletons, constants) | `.rdata` string `LEA` Xrefs attributed to classes, `.data` global instance stores (`g_WorldEntityManager`) |
 | **How trustworthy is each claim?** | **4-Axis Reliability Breakdown** + **TP/FP/FN & ECE Calibration Scorecard** | Separate `Identity`, `VTable`, `sizeof(T)`, and `Layout` sub-scores validated against DIA SDK PDB symbols |
+| **What changed between releases?** | **Architecture-Aware Binary Evolution (`--diff`)** | Added/removed/modified classes, `sizeof` & VTable ABI breaks, new subsystem dependencies, function RVA & behavior deltas |
+| **What security surface is exposed?** | **PE Security & Driver/IOCTL Intelligence** | Metadata-vs-enforcement mitigations, multi-signal WDM/KMDF driver classification, `MajorFunction` & `CTL_CODE` (`METHOD_NEITHER`) audit, RVA-cited capabilities |
+
+---
+
+## v3 Capabilities: Binary Evolution, Security Surface & IDA Interoperability
+
+### 1. Architecture-Aware Binary Evolution (`--diff`)
+Load two versions of a `.dll`, `.exe`, or `.sys` (in the **`Binary Evolution`** workspace tab or via `archaeologist-cli v1.dll --diff v2.dll`) to track structural drift across releases (sample output in [`docs/benchmarks/sample_evolution/evolution_report.md`](docs/benchmarks/sample_evolution/evolution_report.md)):
+- **ABI-Breaking Layout & VTable Drift**: Detects added/removed classes, `sizeof(T)` expansion/shrinkage, primary VTable slot additions/reorderings, and shifted or retyped member offsets.
+- **Subsystem Dependency Evolution**: Flags newly introduced or dropped `Constructs` and `Composes (Ptr)` relationships (e.g., `Engine::CEntityManager` gaining an `Engine::CTelemetryService*` dependency).
+- **Function & Security Surface Deltas**: Pairs virtual slots, constructors, and named functions across shifted RVAs (`old_rva -> new_rva`), reporting instruction deltas, callee dependency shifts, new string references, mitigation regressions, and newly added IOCTLs or capabilities.
+
+### 2. PE Hardening, Multi-Signal Driver Surface & Capability Intelligence
+- **Metadata vs. Enforcement Mitigation Audit**: Distinguishes PE header flags (`DYNAMIC_BASE`, `GUARD_CF`, `NX_COMPAT`, `CET_COMPAT`) from verified binary structures (`.reloc` presence, `LoadConfig.GuardCFFunctionTable`, `/GS` cookie VA, pre-entry TLS callbacks, Authenticode blob presence, per-section Shannon entropy, and `RWX` / HVCI compatibility caveats).
+- **Evidence-Based Driver & IOCTL Inspector**: Classifies `UserModePE`, `NativeUserModeNT` (avoiding false driver classification on `ntdll.dll`-only `IMAGE_SUBSYSTEM_NATIVE` images), `KernelDriver_WDM`, `KernelDriver_WDF`, and `KernelMinifilter` using multi-signal evidence; unwraps `/GS` `GsDriverEntry` stubs; recovers `DriverObject->MajorFunction` handlers and `\Device\` / `\DosDevices\` UTF-16LE objects; and decodes `CTL_CODE` IOCTL constants (`METHOD_BUFFERED` vs. high-risk `METHOD_NEITHER` raw user pointers).
+- **RVA-Cited Capability Findings & Controlled Patch Lab**: Every security-relevant capability cites supporting imports, constants, or opcodes (`RDTSC`, `CPUID`, `SYSCALL`) with exact RVAs and 1-click Zydis ASM navigation. For authorized fault-injection testing on owned binaries, `ControlledPatchLab` supports instruction-aligned `.archpatch` manifests with CNG SHA-256 verification, RFC-1071 PE checksum updates, non-destructive output enforcement, and byte-exact revert verification.
+
+### 3. Bidirectional IDA Pro Interoperability (`IDA 7.x / 8.x / 9.x`)
+- **IDA → ABI Archaeologist**: Run [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) in IDA to export user-renamed functions, prototypes, and structs to `<binary>.ida_arch.json`.
+- **ABI Archaeologist → IDA**: Every project export generates `metadata/ida_annotations.json`; run [`tools/ida_apply_archaeologist.py`](tools/ida_apply_archaeologist.py) in IDA to import reconstructed C++ structs, name vtables and unnamed `sub_*` routines, and attach RVA-cited behavioral and security evidence comments without clobbering existing symbols.
 
 ---
 
@@ -126,8 +149,17 @@ Compiles the core library, CLI, DirectX 11 GUI, `SampleGameEngine.dll`, and all 
 # Launch the interactive DirectX 11 workbench:
 .\build\bin\ABIArchaeologist.exe .\build\bin\stripped\SampleGameEngine_stripped.dll
 
-# Analyze any PE binary and export a compilable C++20 SDK + HTML5 & JSON intelligence reports:
+# Analyze any PE binary (.dll / .exe / .sys) and export C++20 SDK + IDA & Security JSONs:
 .\build\bin\archaeologist-cli.exe TargetBinary.dll -o .\Reconstructed
+
+# Run Architecture-Aware Binary Evolution & ABI Drift comparison between two releases:
+.\build\bin\archaeologist-cli.exe .\build\bin\stripped\SampleGameEngine_stripped.dll --diff .\build\bin\stripped\SampleGameEngine_v2_stripped.dll -o .\docs\benchmarks\sample_evolution
+
+# Audit a Windows kernel driver (.sys) for WDM IRP handlers, decoded CTL_CODE IOCTLs & RVA-cited capabilities:
+.\build\bin\archaeologist-cli.exe .\build\bin\SampleMockDriver.sys --no-export
+
+# Apply a SHA-256-verified .archpatch manifest to an owned test binary (writes to separate output path):
+.\build\bin\archaeologist-cli.exe OwnedTest.dll --apply-patch Experiment.archpatch -o OwnedTest_patched.dll
 
 # Run the full 5-regime + real-world DLL empirical benchmark & confidence calibration suite:
 .\build\bin\archaeologist-cli.exe --benchmark -o .\docs\benchmarks
