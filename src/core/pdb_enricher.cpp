@@ -229,7 +229,66 @@ bool PDBEnricher::apply_pdb(
     PdbValidationReport report;
     report.evaluated = options.validate_binary_inference;
     report.pdb_path = pdb_path.string();
-    report.binary_classes_count = static_cast<uint32_t>(session.model.classes.size());
+    report.calibration_buckets = {
+        CalibrationBucket{0.00, 0.50, 0, 0, 0.0},
+        CalibrationBucket{0.50, 0.75, 0, 0, 0.0},
+        CalibrationBucket{0.75, 0.90, 0, 0, 0.0},
+        CalibrationBucket{0.90, 1.01, 0, 0, 0.0},
+    };
+    auto record_calibration = [&](double conf, bool is_correct) {
+        const double c = std::clamp(conf, 0.0, 1.0);
+        for (auto& b : report.calibration_buckets) {
+            if (c >= b.min_conf && c < b.max_conf) {
+                ++b.total_predictions;
+                if (is_correct) ++b.correct_predictions;
+                b.sum_predicted_conf += c;
+                break;
+            }
+        }
+    };
+
+    uint32_t app_bin_classes = 0;
+    for (const auto& c : session.model.classes) {
+        if (c.domain == ClassDomain::Application) ++app_bin_classes;
+    }
+    report.binary_classes_count = app_bin_classes;
+
+    // Step 0: Map VTable RVAs (`??_7ClassName@@6B@...`) from PublicSymbols so `/GR-` (No-RTTI)
+    // anonymous classes can also be matched & scored against PDB ground truth!
+    std::unordered_map<uint32_t, std::string> pdb_vtable_rva_to_class;
+    std::unordered_set<std::string> pdb_instantiated_vtable_classes;
+    {
+        ComPtr<IDiaEnumSymbols> enum_pubs;
+        if (SUCCEEDED(global->findChildren(SymTagPublicSymbol, nullptr, nsNone, enum_pubs.put())) && enum_pubs) {
+            ULONG pc = 0;
+            while (true) {
+                ComPtr<IDiaSymbol> psym;
+                if (FAILED(enum_pubs->Next(1, psym.put(), &pc)) || pc != 1 || !psym) break;
+                std::string mname = get_sym_name(psym.get());
+                if (!mname.starts_with("??_7")) continue;
+
+                DWORD rva = 0;
+                if (FAILED(psym->get_relativeVirtualAddress(&rva)) || rva == 0) continue;
+
+                // Demangle `??_7Foo@Bar@@6B...` -> `const Bar::Foo::`vftable''`
+                auto dem = Demangler::demangle_symbol(mname);
+                std::string owner = dem.owner_class;
+                if (owner.empty()) {
+                    const size_t vf_pos = dem.full_declaration.find("::`vftable'");
+                    if (vf_pos != std::string::npos) {
+                        owner = dem.full_declaration.substr(0, vf_pos);
+                        if (owner.starts_with("const ")) owner = owner.substr(6);
+                    }
+                }
+                owner = Demangler::clean_type_string(owner);
+                if (!owner.empty() && classify_class_domain(owner) == ClassDomain::Application &&
+                    !owner.starts_with("_") && !owner.starts_with("__")) {
+                    pdb_vtable_rva_to_class[rva] = owner;
+                    pdb_instantiated_vtable_classes.insert(owner);
+                }
+            }
+        }
+    }
 
     // Step 1: Enumerate all UDTs in the PDB, keeping the non-forward-decl definition (largest length) per UDT name
     struct PdbFieldInfo {
@@ -263,7 +322,8 @@ bool PDBEnricher::apply_pdb(
             if (len == 0) continue; // Forward declaration
 
             std::string uname = Demangler::clean_type_string(get_sym_name(udt.get()));
-            if (uname.empty() || uname.starts_with("std::") || uname.starts_with("_") || uname.starts_with("__")) {
+            if (uname.empty() || classify_class_domain(uname) == ClassDomain::RuntimeOrSTL ||
+                uname.starts_with("_") || uname.starts_with("__")) {
                 continue;
             }
 
@@ -325,47 +385,160 @@ bool PDBEnricher::apply_pdb(
     }
 
     report.pdb_udt_count = static_cast<uint32_t>(pdb_classes.size());
+    uint32_t poly_pdb_count = 0;
+    for (const auto& vcls : pdb_instantiated_vtable_classes) {
+        if (pdb_classes.contains(vcls)) ++poly_pdb_count;
+    }
+    report.pdb_polymorphic_udt_count = poly_pdb_count;
 
-    // Step 2: Validate binary inference & optionally enrich classes
+    // Helper to resolve a direct member, an embedded POD sub-struct member, OR an inherited base-class member
+    // (critical under `/O2`, `/LTCG`, and `/GR-` when intermediate base ctors/vtables are inlined into the derived layout!)
+    auto find_pdb_field_at_offset = [&](auto& self, const PdbClassRecord& rec, uint32_t off, int depth) -> std::optional<PdbFieldInfo> {
+        if (depth > 6) return std::nullopt;
+        auto direct = rec.fields.find(off);
+        if (direct != rec.fields.end()) {
+            auto sub_it = pdb_classes.find(direct->second.type);
+            if (sub_it != pdb_classes.end()) {
+                auto inner0 = self(self, sub_it->second, 0, depth + 1);
+                if (inner0.has_value()) {
+                    inner0->offset = off;
+                    return inner0;
+                }
+            }
+            return direct->second;
+        }
+        for (const auto& [foff, fi] : rec.fields) {
+            if (off > foff && off < foff + fi.size) {
+                auto sub_it = pdb_classes.find(fi.type);
+                if (sub_it != pdb_classes.end()) {
+                    auto inner = self(self, sub_it->second, off - foff, depth + 1);
+                    if (inner.has_value()) {
+                        inner->offset = off;
+                        return inner;
+                    }
+                }
+            }
+        }
+        // Walk PDB base classes (handles inherited members materialized inside derived layout under /O2 or /GR-)
+        for (const auto& base : rec.bases) {
+            if (base.offset < 0 || off < static_cast<uint32_t>(base.offset)) continue;
+            auto bit = pdb_classes.find(base.name);
+            if (bit != pdb_classes.end()) {
+                auto bres = self(self, bit->second, off - static_cast<uint32_t>(base.offset), depth + 1);
+                if (bres.has_value()) {
+                    bres->offset = off;
+                    return bres;
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
+    // Count true scalar/member slots in a PDB class record (expanding 1-level embedded POD structs)
+    auto count_true_own_fields = [&](const PdbClassRecord& rec) -> uint32_t {
+        uint32_t cnt = 0;
+        for (const auto& [foff, fi] : rec.fields) {
+            auto sub_it = pdb_classes.find(fi.type);
+            if (sub_it != pdb_classes.end() && !sub_it->second.fields.empty()) {
+                cnt += static_cast<uint32_t>(sub_it->second.fields.size());
+            } else {
+                ++cnt;
+            }
+        }
+        return cnt;
+    };
+
+    // Step 2: Validate binary inference (TP / FP / FN + Confidence Calibration) & optionally enrich classes
+    std::unordered_set<std::string> matched_pdb_names;
     for (auto& cls : session.model.classes) {
+        if (cls.domain == ClassDomain::RuntimeOrSTL) continue;
+
         auto it = pdb_classes.find(cls.full_demangled_name);
         if (it == pdb_classes.end()) {
             it = pdb_classes.find(cls.short_name);
         }
-        if (it == pdb_classes.end()) continue;
+        // Fallback for `/GR-` (No-RTTI) classes: match by primary VTable RVA against `??_7` PublicSymbol!
+        if (it == pdb_classes.end() && !cls.vtable_indices.empty()) {
+            const uint32_t vt_rva = session.model.vtables[cls.vtable_indices.front()].rva;
+            auto pub_it = pdb_vtable_rva_to_class.find(vt_rva);
+            if (pub_it != pdb_vtable_rva_to_class.end()) {
+                it = pdb_classes.find(pub_it->second);
+            }
+        }
+
+        if (it == pdb_classes.end()) {
+            // Check if it's a compiler/CRT internal helper vs genuine application FP
+            if (!cls.short_name.starts_with("_") && !cls.short_name.starts_with("__")) {
+                ++report.class_fp;
+            }
+            continue;
+        }
 
         const auto& prec = it->second;
+        matched_pdb_names.insert(prec.name);
         ++report.matched_classes;
+        ++report.class_tp;
 
         if (options.validate_binary_inference) {
-            if (cls.inferred_size == prec.size) {
+            const bool exact_sz = (cls.inferred_size == prec.size);
+            if (exact_sz) {
                 ++report.exact_sizeof_matches;
             } else {
-                report.notes.push_back("[Diff] " + cls.full_demangled_name + ": binary sizeof=" +
-                                       std::to_string(cls.inferred_size) + " vs PDB sizeof=" + std::to_string(prec.size));
+                report.notes.push_back("[Size Diff] " + prec.name + ": binary=" +
+                                       std::to_string(cls.inferred_size) + " vs PDB=" + std::to_string(prec.size));
+            }
+
+            if (cls.confidence_breakdown.size_score >= 0.85) {
+                ++report.sizeof_exact_claims;
+                if (exact_sz) ++report.sizeof_exact_tp;
+                else          ++report.sizeof_exact_fp;
+                record_calibration(cls.confidence_breakdown.size_score, exact_sz);
+            } else if (cls.inferred_size > 0) {
+                ++report.sizeof_bound_claims;
+                if (cls.inferred_size <= prec.size) ++report.sizeof_bound_valid;
             }
 
             size_t direct_bin_bases = 0;
             for (const auto& b : cls.base_classes) {
                 if (b.is_direct) ++direct_bin_bases;
             }
-            if (direct_bin_bases == prec.bases.size()) {
+            const bool inh_ok = (direct_bin_bases == prec.bases.size());
+            if (inh_ok) {
                 ++report.exact_inheritance_matches;
             }
+            if (cls.has_rtti) {
+                record_calibration(cls.confidence_breakdown.identity_score, inh_ok);
+            }
 
+            uint32_t cls_field_tp = 0;
             for (const auto& bf : cls.fields) {
                 ++report.binary_fields_checked;
-                auto pfit = prec.fields.find(bf.offset);
-                if (pfit != prec.fields.end()) {
+                const std::string eff_t = session.effective_field_type(cls, bf);
+                auto pf_opt = find_pdb_field_at_offset(find_pdb_field_at_offset, prec, bf.offset, 0);
+                if (pf_opt.has_value()) {
                     ++report.exact_field_offset_matches;
-                    if (types_roughly_compatible(bf.inferred_type, pfit->second.type)) {
-                        ++report.exact_field_type_matches;
-                    }
+                    ++cls_field_tp;
+                    const bool type_ok = types_roughly_compatible(eff_t, pf_opt->type);
+                    if (type_ok) ++report.exact_field_type_matches;
+                    else         ++report.field_type_fp;
+                    record_calibration(bf.confidence, type_ok);
+                } else {
+                    ++report.field_offset_fp;
+                    record_calibration(bf.confidence, false);
                 }
+            }
+
+            const uint32_t true_own_cnt = count_true_own_fields(prec);
+            if (true_own_cnt > cls_field_tp) {
+                report.field_offset_fn += (true_own_cnt - cls_field_tp);
             }
         }
 
         if (options.enrich_model) {
+            if (!cls.has_rtti) {
+                cls.full_demangled_name = prec.name;
+                Demangler::split_namespace_and_name(prec.name, cls.namespace_name, cls.short_name);
+            }
             cls.inferred_size = prec.size;
             cls.size_confidence = 1.0;
             cls.size_source_note = "PDB UDT definition";
@@ -386,6 +559,12 @@ bool PDBEnricher::apply_pdb(
                 mf.evidence_note = "PDB Symbol";
                 cls.fields.push_back(std::move(mf));
             }
+        }
+    }
+
+    for (const auto& vcls : pdb_instantiated_vtable_classes) {
+        if (pdb_classes.contains(vcls) && !matched_pdb_names.contains(vcls)) {
+            ++report.class_fn;
         }
     }
 

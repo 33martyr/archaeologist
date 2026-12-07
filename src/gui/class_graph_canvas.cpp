@@ -18,11 +18,12 @@ bool icontains(const std::string& hay, const std::string& needle) {
 }
 
 ImU32 confidence_header_color(const ReconstructedClass& cls) {
-    if (cls.sources & Evidence_PDB) return IM_COL32(26, 118, 72, 255);      // Emerald (PDB verified)
-    if (cls.inferred_size == 0)     return IM_COL32(118, 74, 24, 255);      // Amber-Brown (Unknown sizeof!)
-    if (cls.overall_confidence >= 0.85) return IM_COL32(26, 88, 138, 255);  // Deep Cobalt (High evidence)
-    if (cls.overall_confidence >= 0.65) return IM_COL32(58, 74, 124, 255);  // Slate Indigo
-    return IM_COL32(126, 84, 24, 255);                                      // Amber
+    if (cls.sources & Evidence_PDB)     return IM_COL32(26, 118, 72, 255);
+    if (cls.inferred_size == 0)         return IM_COL32(118, 74, 24, 255);
+    if (!cls.has_rtti)                  return IM_COL32(92, 68, 128, 255); // Purple-Slate (/GR- anonymous class)
+    if (cls.overall_confidence >= 0.85) return IM_COL32(26, 88, 138, 255);
+    if (cls.overall_confidence >= 0.65) return IM_COL32(58, 74, 124, 255);
+    return IM_COL32(126, 84, 24, 255);
 }
 
 void draw_arrow_head(ImDrawList* dl, ImVec2 tip, ImVec2 from_dir, float size, ImU32 col) {
@@ -33,6 +34,59 @@ void draw_arrow_head(ImDrawList* dl, ImVec2 tip, ImVec2 from_dir, float size, Im
     const ImVec2 p1{tip.x + u.x * size + n.x * (size * 0.55f), tip.y + u.y * size + n.y * (size * 0.55f)};
     const ImVec2 p2{tip.x + u.x * size - n.x * (size * 0.55f), tip.y + u.y * size - n.y * (size * 0.55f)};
     dl->AddTriangleFilled(tip, p1, p2, col);
+}
+
+// Minimum distance from screen point `pt` to cubic Bezier curve sampled in 14 segments
+float dist_to_cubic_bezier(ImVec2 pt, ImVec2 p0, ImVec2 p1, ImVec2 p2, ImVec2 p3) {
+    float best_d2 = 1e18f;
+    ImVec2 prev = p0;
+    constexpr int kSteps = 14;
+    for (int i = 1; i <= kSteps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kSteps);
+        const float u = 1.0f - t;
+        const ImVec2 cur{
+            u*u*u*p0.x + 3.0f*u*u*t*p1.x + 3.0f*u*t*t*p2.x + t*t*t*p3.x,
+            u*u*u*p0.y + 3.0f*u*u*t*p1.y + 3.0f*u*t*t*p2.y + t*t*t*p3.y
+        };
+        const float vx = cur.x - prev.x;
+        const float vy = cur.y - prev.y;
+        const float wx = pt.x - prev.x;
+        const float wy = pt.y - prev.y;
+        const float vlen2 = vx*vx + vy*vy;
+        float proj = (vlen2 > 1e-4f) ? ((wx*vx + wy*vy) / vlen2) : 0.0f;
+        proj = std::clamp(proj, 0.0f, 1.0f);
+        const float dx = pt.x - (prev.x + proj * vx);
+        const float dy = pt.y - (prev.y + proj * vy);
+        best_d2 = std::min(best_d2, dx*dx + dy*dy);
+        prev = cur;
+    }
+    return std::sqrt(best_d2);
+}
+
+std::unordered_set<std::string> collect_one_hop_neighborhood(
+    const AnalysisSession& session,
+    const std::string& center_key) {
+    std::unordered_set<std::string> keep;
+    if (center_key.empty()) return keep;
+    keep.insert(center_key);
+
+    if (const auto* c = session.model.find_class(center_key)) {
+        for (const auto& b : c->base_classes) {
+            if (b.is_direct) keep.insert(b.class_key);
+        }
+    }
+    for (const auto& other : session.model.classes) {
+        for (const auto& b : other.base_classes) {
+            if (b.is_direct && b.class_key == center_key) {
+                keep.insert(other.key);
+            }
+        }
+    }
+    for (const auto& rel : session.model.class_relations) {
+        if (rel.from_class_key == center_key) keep.insert(rel.to_class_key);
+        if (rel.to_class_key == center_key)   keep.insert(rel.from_class_key);
+    }
+    return keep;
 }
 
 } // namespace
@@ -68,9 +122,24 @@ ImVec2 ClassGraphCanvas::compute_node_size(const AnalysisSession& session, const
     return ImVec2(296.0f, std::max(84.0f, h + 10.0f));
 }
 
+void ClassGraphCanvas::set_neighborhood_only(bool v, AnalysisSession& session, const std::string& center_key) {
+    neighborhood_only_ = v;
+    auto_layout(session, center_key);
+    needs_initial_fit_ = true;
+}
+
 void ClassGraphCanvas::reset_for_session(AnalysisSession& session) {
     nodes_.clear();
     dragging_key_.clear();
+    context_menu_key_.clear();
+
+    // Auto-enable 1-Hop Neighborhood Focus on large real-world binaries (> 55 app classes) so initial view is crisp!
+    size_t app_count = 0;
+    for (const auto& c : session.model.classes) {
+        if (c.domain == ClassDomain::Application) ++app_count;
+    }
+    neighborhood_only_ = (app_count > 55);
+
     auto_layout(session);
 
     for (const auto& cls : session.model.classes) {
@@ -82,9 +151,14 @@ void ClassGraphCanvas::reset_for_session(AnalysisSession& session) {
     needs_initial_fit_ = true;
 }
 
-void ClassGraphCanvas::auto_layout(AnalysisSession& session) {
+void ClassGraphCanvas::auto_layout(AnalysisSession& session, const std::string& focus_center_key) {
     const auto& classes = session.model.classes;
     if (classes.empty()) return;
+
+    std::unordered_set<std::string> allowed_set;
+    if (neighborhood_only_ && !focus_center_key.empty()) {
+        allowed_set = collect_one_hop_neighborhood(session, focus_center_key);
+    }
 
     std::unordered_map<std::string, int> depth_memo;
     std::unordered_set<std::string> visiting;
@@ -98,6 +172,7 @@ void ClassGraphCanvas::auto_layout(AnalysisSession& session) {
         if (const auto* cls = session.model.find_class(key)) {
             for (const auto& b : cls->base_classes) {
                 if (b.is_direct && session.model.find_class(b.class_key) != nullptr) {
+                    if (!allowed_set.empty() && !allowed_set.contains(b.class_key)) continue;
                     d = std::max(d, 1 + self(self, b.class_key));
                 }
             }
@@ -110,6 +185,7 @@ void ClassGraphCanvas::auto_layout(AnalysisSession& session) {
     std::map<int, std::vector<const ReconstructedClass*>> layers;
     for (const auto& cls : classes) {
         if (!is_class_visible_domain(cls)) continue;
+        if (!allowed_set.empty() && !allowed_set.contains(cls.key)) continue;
         const int d = calc_depth(calc_depth, cls.key);
         layers[d].push_back(&cls);
         nodes_[cls.key].layer = d;
@@ -145,23 +221,28 @@ void ClassGraphCanvas::auto_layout(AnalysisSession& session) {
             });
         }
 
-        float total_row_w = 0.0f;
-        float max_row_h = 100.0f;
-        for (size_t i = 0; i < vec.size(); ++i) {
-            const ImVec2 sz = compute_node_size(session, *vec[i]);
-            nodes_[vec[i]->key].size = sz;
-            total_row_w += sz.x;
-            if (i + 1 < vec.size()) total_row_w += x_gap;
-            max_row_h = std::max(max_row_h, sz.y);
-        }
+        // Wrap wide layers to match canvas aspect ratio (3 cards/row in 1-hop focus, 5 cards/row in full view)
+        const size_t max_cards_per_row = (!allowed_set.empty() && allowed_set.size() <= 10) ? 3u : 5u;
+        for (size_t row_start = 0; row_start < vec.size(); row_start += max_cards_per_row) {
+            const size_t row_end = std::min(vec.size(), row_start + max_cards_per_row);
+            float total_row_w = 0.0f;
+            float max_row_h = 100.0f;
+            for (size_t i = row_start; i < row_end; ++i) {
+                const ImVec2 sz = compute_node_size(session, *vec[i]);
+                nodes_[vec[i]->key].size = sz;
+                total_row_w += sz.x;
+                if (i + 1 < row_end) total_row_w += x_gap;
+                max_row_h = std::max(max_row_h, sz.y);
+            }
 
-        float cur_x = -total_row_w * 0.5f + 600.0f;
-        for (const auto* c : vec) {
-            auto& nv = nodes_[c->key];
-            nv.pos = ImVec2(cur_x, current_y);
-            cur_x += nv.size.x + x_gap;
+            float cur_x = -total_row_w * 0.5f + 600.0f;
+            for (size_t i = row_start; i < row_end; ++i) {
+                auto& nv = nodes_[vec[i]->key];
+                nv.pos = ImVec2(cur_x, current_y);
+                cur_x += nv.size.x + x_gap;
+            }
+            current_y += max_row_h + y_gap;
         }
-        current_y += max_row_h + y_gap;
     }
 }
 
@@ -182,7 +263,7 @@ void ClassGraphCanvas::zoom_to_fit(const AnalysisSession& session, ImVec2 canvas
 
     const float world_w = (max_x - min_x) + 130.0f;
     const float world_h = (max_y - min_y) + 130.0f;
-    zoom_ = std::clamp(std::min(canvas_size.x / world_w, canvas_size.y / world_h), 0.28f, 1.15f);
+    zoom_ = std::clamp(std::min(canvas_size.x / world_w, canvas_size.y / world_h), 0.22f, 1.15f);
 
     const float cx = (min_x + max_x) * 0.5f;
     const float cy = (min_y + max_y) * 0.5f;
@@ -202,21 +283,27 @@ void ClassGraphCanvas::focus_class(const std::string& class_key, ImVec2 canvas_s
 bool ClassGraphCanvas::draw(
     AnalysisSession& session,
     std::string& selected_class_key,
-    ImFont* mono_font) {
+    ImFont* mono_font,
+    GraphNavigationAction* out_nav) {
     bool selection_changed = false;
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7.0f, 6.0f));
-    ImGui::SetNextItemWidth(165.0f);
+    ImGui::SetNextItemWidth(150.0f);
     char filter_buf[128]{};
     std::snprintf(filter_buf, sizeof(filter_buf), "%s", search_query_.c_str());
-    if (ImGui::InputTextWithHint("##graph_search", "Search subsystems...", filter_buf, sizeof(filter_buf))) {
+    if (ImGui::InputTextWithHint("##graph_search", "Search graph...", filter_buf, sizeof(filter_buf))) {
         search_query_ = filter_buf;
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Subsystem Links", &show_subsystem_edges_)) {}
+    ImGui::Checkbox("Links", &show_subsystem_edges_);
     ImGui::SameLine();
-    if (ImGui::Checkbox("Show STL/CRT", &show_stl_runtime_)) {
-        auto_layout(session);
+    if (ImGui::Checkbox("1-Hop Focus", &neighborhood_only_)) {
+        auto_layout(session, selected_class_key);
+        needs_initial_fit_ = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("STL/CRT", &show_stl_runtime_)) {
+        auto_layout(session, selected_class_key);
         needs_initial_fit_ = true;
     }
     ImGui::SameLine();
@@ -229,7 +316,7 @@ bool ClassGraphCanvas::draw(
     }
     ImGui::SameLine();
     if (ImGui::Button("Auto-Layout")) {
-        auto_layout(session);
+        auto_layout(session, selected_class_key);
         needs_initial_fit_ = true;
     }
     ImGui::SameLine();
@@ -238,7 +325,7 @@ bool ClassGraphCanvas::draw(
         zoom_to_fit(session, ImVec2(avail_preview.x, avail_preview.y - 30.0f));
     }
     ImGui::SameLine();
-    if (ImGui::Button("Focus") && !selected_class_key.empty()) {
+    if (ImGui::Button("Center") && !selected_class_key.empty()) {
         focus_class(selected_class_key, ImVec2(avail_preview.x, avail_preview.y - 30.0f));
     }
     ImGui::PopStyleVar();
@@ -249,8 +336,33 @@ bool ClassGraphCanvas::draw(
     canvas_sz.y = std::max(canvas_sz.y, 64.0f);
     const ImVec2 canvas_p1{canvas_p0.x + canvas_sz.x, canvas_p0.y + canvas_sz.y};
 
+    std::unordered_set<std::string> neighborhood_keys;
+    if (neighborhood_only_ && !selected_class_key.empty()) {
+        neighborhood_keys = collect_one_hop_neighborhood(session, selected_class_key);
+    }
+
     if (needs_initial_fit_ && !nodes_.empty() && canvas_sz.x > 120.0f && canvas_sz.y > 120.0f) {
-        zoom_to_fit(session, canvas_sz);
+        if (neighborhood_only_ && !selected_class_key.empty()) {
+            auto_layout(session, selected_class_key);
+        }
+        // Fit strictly to currently visible nodes
+        float min_x = 1e9f, min_y = 1e9f, max_x = -1e9f, max_y = -1e9f;
+        for (const auto& cls : session.model.classes) {
+            if (!is_class_visible_domain(cls)) continue;
+            if (neighborhood_only_ && !neighborhood_keys.empty() && !neighborhood_keys.contains(cls.key)) continue;
+            auto it = nodes_.find(cls.key);
+            if (it == nodes_.end()) continue;
+            min_x = std::min(min_x, it->second.pos.x);
+            min_y = std::min(min_y, it->second.pos.y);
+            max_x = std::max(max_x, it->second.pos.x + it->second.size.x);
+            max_y = std::max(max_y, it->second.pos.y + it->second.size.y);
+        }
+        if (max_x > min_x && max_y > min_y) {
+            zoom_ = std::clamp(std::min(canvas_sz.x / ((max_x - min_x) + 120.0f),
+                                        canvas_sz.y / ((max_y - min_y) + 120.0f)), 0.25f, 1.15f);
+            pan_.x = canvas_sz.x * 0.5f - ((min_x + max_x) * 0.5f) * zoom_;
+            pan_.y = canvas_sz.y * 0.5f - ((min_y + max_y) * 0.5f) * zoom_;
+        }
         needs_initial_fit_ = false;
     }
 
@@ -262,12 +374,12 @@ bool ClassGraphCanvas::draw(
     if (canvas_hovered && std::abs(io.MouseWheel) > 0.001f) {
         const ImVec2 mouse_local{io.MousePos.x - canvas_p0.x, io.MousePos.y - canvas_p0.y};
         const ImVec2 world_before{(mouse_local.x - pan_.x) / zoom_, (mouse_local.y - pan_.y) / zoom_};
-        zoom_ = std::clamp(zoom_ * std::pow(1.12f, io.MouseWheel), 0.25f, 2.40f);
+        zoom_ = std::clamp(zoom_ * std::pow(1.12f, io.MouseWheel), 0.20f, 2.40f);
         pan_.x = mouse_local.x - world_before.x * zoom_;
         pan_.y = mouse_local.y - world_before.y * zoom_;
     }
 
-    if (canvas_hovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) ||
+    if (canvas_hovered && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f) ||
                            ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f))) {
         pan_.x += io.MouseDelta.x;
         pan_.y += io.MouseDelta.y;
@@ -289,7 +401,7 @@ bool ClassGraphCanvas::draw(
     }
 
     if (session.model.classes.empty()) {
-        const char* msg = "Drop a compiled C++ .dll / .exe here, or click 'Load Sample DLL' in the toolbar";
+        const char* msg = "Drop a compiled C++ .dll / .exe here, or click 'Load Sample Engine DLL' in the toolbar";
         const ImVec2 ts = ImGui::CalcTextSize(msg);
         dl->AddText(ImVec2(canvas_p0.x + (canvas_sz.x - ts.x) * 0.5f, canvas_p0.y + (canvas_sz.y - ts.y) * 0.5f),
                     IM_COL32(130, 148, 172, 220), msg);
@@ -305,6 +417,7 @@ bool ClassGraphCanvas::draw(
     std::unordered_set<std::string> matched_keys;
     for (const auto& cls : session.model.classes) {
         if (!is_class_visible_domain(cls)) continue;
+        if (neighborhood_only_ && !neighborhood_keys.empty() && !neighborhood_keys.contains(cls.key)) continue;
         if (cls.overall_confidence + 1e-4 < min_confidence_) continue;
         auto ov_it = session.overlay.classes.find(cls.key);
         if (ov_it != session.overlay.classes.end() && ov_it->second.excluded) continue;
@@ -323,61 +436,73 @@ bool ClassGraphCanvas::draw(
         if (match) matched_keys.insert(cls.key);
     }
 
-    // 1A. Draw Inheritance Edges (Base bottom -> Derived top)
-    for (const auto& cls : session.model.classes) {
-        if (!visible_keys.contains(cls.key)) continue;
-        auto child_it = nodes_.find(cls.key);
-        if (child_it == nodes_.end()) continue;
-
-        const ImVec2 child_top_world{
-            child_it->second.pos.x + child_it->second.size.x * 0.5f,
-            child_it->second.pos.y
-        };
-
-        for (const auto& b : cls.base_classes) {
-            if (!b.is_direct || !visible_keys.contains(b.class_key)) continue;
-            auto base_it = nodes_.find(b.class_key);
-            if (base_it == nodes_.end()) continue;
-
-            const ImVec2 base_bot_world{
-                base_it->second.pos.x + base_it->second.size.x * 0.5f,
-                base_it->second.pos.y + base_it->second.size.y
-            };
-
-            const ImVec2 p_base = to_screen(base_bot_world);
-            const ImVec2 p_child = to_screen(child_top_world);
-            const float dy = std::max(40.0f * zoom_, std::abs(p_child.y - p_base.y) * 0.48f);
-
-            const bool edge_selected = (selected_class_key == cls.key || selected_class_key == b.class_key);
-            ImU32 wire_col = IM_COL32(78, 168, 222, 185);
-            if (b.is_virtual) {
-                wire_col = edge_selected ? IM_COL32(255, 210, 80, 255) : IM_COL32(224, 172, 52, 205);
-            } else if (b.offset > 0) {
-                wire_col = edge_selected ? IM_COL32(208, 140, 255, 255) : IM_COL32(168, 108, 230, 205);
-            } else if (edge_selected) {
-                wire_col = IM_COL32(105, 215, 255, 255);
-            }
-
-            const float thickness = (edge_selected ? 2.8f : 1.9f) * std::clamp(zoom_, 0.65f, 1.3f);
-            dl->AddBezierCubic(p_base, ImVec2(p_base.x, p_base.y + dy), ImVec2(p_child.x, p_child.y - dy), p_child, wire_col, thickness);
-            draw_arrow_head(dl, p_base, ImVec2(0.0f, 1.0f), 9.0f * std::clamp(zoom_, 0.6f, 1.25f), wire_col);
-
-            if (zoom_ >= 0.55f && (b.offset > 0 || b.is_virtual)) {
-                char tag[32];
-                if (b.is_virtual) std::snprintf(tag, sizeof(tag), "virtual");
-                else              std::snprintf(tag, sizeof(tag), "+0x%X", b.offset);
-
-                const ImVec2 mid{(p_base.x + p_child.x) * 0.5f, (p_base.y + p_child.y) * 0.5f};
-                const ImVec2 ts = ImGui::CalcTextSize(tag);
-                dl->AddRectFilled(ImVec2(mid.x - ts.x * 0.5f - 5.0f, mid.y - ts.y * 0.5f - 2.0f),
-                                  ImVec2(mid.x + ts.x * 0.5f + 5.0f, mid.y + ts.y * 0.5f + 2.0f),
-                                  IM_COL32(18, 22, 32, 235), 4.0f);
-                dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y - ts.y * 0.5f), wire_col, tag);
+    // Node Hit-Testing first so node hover takes priority over wire hover
+    std::string hovered_key;
+    if (canvas_hovered) {
+        for (auto it = session.model.classes.rbegin(); it != session.model.classes.rend(); ++it) {
+            if (!visible_keys.contains(it->key)) continue;
+            const auto& nv = nodes_[it->key];
+            const ImVec2 s0 = to_screen(nv.pos);
+            const ImVec2 s1{s0.x + nv.size.x * zoom_, s0.y + nv.size.y * zoom_};
+            if (io.MousePos.x >= s0.x && io.MousePos.x <= s1.x && io.MousePos.y >= s0.y && io.MousePos.y <= s1.y) {
+                hovered_key = it->key;
+                break;
             }
         }
     }
 
-    // 1B. Draw Subsystem Architecture Edges (Constructs, HoldsPointer / Composes, CallsMethod)
+    const ClassRelation* hovered_relation = nullptr;
+    float best_edge_dist = 9.0f;
+
+    // 1A. Draw Inheritance Edges (Base bottom -> Derived top) + Edge Hit-Testing
+    for (const auto& rel : session.model.class_relations) {
+        if (rel.kind != RelationKind::Inherits) continue;
+        if (!visible_keys.contains(rel.from_class_key) || !visible_keys.contains(rel.to_class_key)) continue;
+        auto child_it = nodes_.find(rel.from_class_key);
+        auto base_it = nodes_.find(rel.to_class_key);
+        if (child_it == nodes_.end() || base_it == nodes_.end()) continue;
+
+        const ImVec2 p_base = to_screen(ImVec2(
+            base_it->second.pos.x + base_it->second.size.x * 0.5f,
+            base_it->second.pos.y + base_it->second.size.y));
+        const ImVec2 p_child = to_screen(ImVec2(
+            child_it->second.pos.x + child_it->second.size.x * 0.5f,
+            child_it->second.pos.y));
+        const float dy = std::max(40.0f * zoom_, std::abs(p_child.y - p_base.y) * 0.48f);
+        const ImVec2 c1{p_base.x, p_base.y + dy};
+        const ImVec2 c2{p_child.x, p_child.y - dy};
+
+        if (canvas_hovered && hovered_key.empty()) {
+            const float d = dist_to_cubic_bezier(io.MousePos, p_base, c1, c2, p_child);
+            if (d < best_edge_dist) {
+                best_edge_dist = d;
+                hovered_relation = &rel;
+            }
+        }
+
+        const bool is_edge_hov = (hovered_relation == &rel);
+        const bool edge_selected = is_edge_hov || (selected_class_key == rel.from_class_key || selected_class_key == rel.to_class_key);
+        const bool is_virt = (rel.label == "virtual base");
+        ImU32 wire_col = IM_COL32(78, 168, 222, 185);
+        if (is_virt)              wire_col = edge_selected ? IM_COL32(255, 215, 90, 255) : IM_COL32(224, 172, 52, 205);
+        else if (rel.field_offset > 0) wire_col = edge_selected ? IM_COL32(215, 150, 255, 255) : IM_COL32(168, 108, 230, 205);
+        else if (edge_selected)   wire_col = IM_COL32(115, 225, 255, 255);
+
+        const float thickness = (is_edge_hov ? 3.6f : (edge_selected ? 2.7f : 1.9f)) * std::clamp(zoom_, 0.65f, 1.3f);
+        dl->AddBezierCubic(p_base, c1, c2, p_child, wire_col, thickness);
+        draw_arrow_head(dl, p_base, ImVec2(0.0f, 1.0f), 9.0f * std::clamp(zoom_, 0.6f, 1.25f), wire_col);
+
+        if (zoom_ >= 0.55f && (rel.field_offset > 0 || is_virt)) {
+            const ImVec2 mid{(p_base.x + p_child.x) * 0.5f, (p_base.y + p_child.y) * 0.5f};
+            const ImVec2 ts = ImGui::CalcTextSize(rel.label.c_str());
+            dl->AddRectFilled(ImVec2(mid.x - ts.x * 0.5f - 5.0f, mid.y - ts.y * 0.5f - 2.0f),
+                              ImVec2(mid.x + ts.x * 0.5f + 5.0f, mid.y + ts.y * 0.5f + 2.0f),
+                              IM_COL32(18, 22, 32, 235), 4.0f);
+            dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y - ts.y * 0.5f), wire_col, rel.label.c_str());
+        }
+    }
+
+    // 1B. Draw Subsystem Architecture Edges + Edge Hit-Testing
     if (show_subsystem_edges_) {
         for (const auto& rel : session.model.class_relations) {
             if (rel.kind == RelationKind::Inherits) continue;
@@ -393,18 +518,26 @@ bool ClassGraphCanvas::draw(
             const ImVec2 p_to = to_screen(ImVec2(
                 from_is_left ? tit->second.pos.x : (tit->second.pos.x + tit->second.size.x),
                 tit->second.pos.y + tit->second.size.y * 0.42f));
+            const float dx = (from_is_left ? 1.0f : -1.0f) * std::max(55.0f * zoom_, std::abs(p_to.x - p_from.x) * 0.40f);
+            const ImVec2 c1{p_from.x + dx, p_from.y};
+            const ImVec2 c2{p_to.x - dx, p_to.y};
 
-            const bool active = (selected_class_key == rel.from_class_key || selected_class_key == rel.to_class_key);
-            ImU32 col = IM_COL32(72, 214, 142, active ? 250 : 175); // HoldsPointer: Emerald
-            if (rel.kind == RelationKind::Constructs) {
-                col = IM_COL32(250, 146, 72, active ? 255 : 185);    // Constructs/Spawns: Warm Coral
-            } else if (rel.kind == RelationKind::CallsMethod) {
-                col = IM_COL32(148, 198, 235, active ? 235 : 135);   // Calls: Soft Ice Blue
+            if (canvas_hovered && hovered_key.empty()) {
+                const float d = dist_to_cubic_bezier(io.MousePos, p_from, c1, c2, p_to);
+                if (d < best_edge_dist) {
+                    best_edge_dist = d;
+                    hovered_relation = &rel;
+                }
             }
 
-            const float dx = (from_is_left ? 1.0f : -1.0f) * std::max(55.0f * zoom_, std::abs(p_to.x - p_from.x) * 0.40f);
-            dl->AddBezierCubic(p_from, ImVec2(p_from.x + dx, p_from.y), ImVec2(p_to.x - dx, p_to.y), p_to,
-                               col, (active ? 2.6f : 1.7f) * std::clamp(zoom_, 0.65f, 1.25f));
+            const bool is_edge_hov = (hovered_relation == &rel);
+            const bool active = is_edge_hov || (selected_class_key == rel.from_class_key || selected_class_key == rel.to_class_key);
+            ImU32 col = IM_COL32(72, 214, 142, active ? 255 : 175);
+            if (rel.kind == RelationKind::Constructs)   col = IM_COL32(250, 146, 72, active ? 255 : 185);
+            else if (rel.kind == RelationKind::CallsMethod) col = IM_COL32(148, 198, 235, active ? 245 : 135);
+
+            dl->AddBezierCubic(p_from, c1, c2, p_to, col,
+                               (is_edge_hov ? 3.5f : (active ? 2.6f : 1.7f)) * std::clamp(zoom_, 0.65f, 1.25f));
             draw_arrow_head(dl, p_to, ImVec2(from_is_left ? -1.0f : 1.0f, 0.0f), 8.5f * std::clamp(zoom_, 0.6f, 1.2f), col);
 
             if (zoom_ >= 0.52f && !rel.label.empty()) {
@@ -420,29 +553,57 @@ bool ClassGraphCanvas::draw(
         }
     }
 
-    // 2. Node Hit-Testing & Dragging
-    std::string hovered_key;
-    if (canvas_hovered) {
-        for (auto it = session.model.classes.rbegin(); it != session.model.classes.rend(); ++it) {
-            if (!visible_keys.contains(it->key)) continue;
-            const auto& nv = nodes_[it->key];
-            const ImVec2 s0 = to_screen(nv.pos);
-            const ImVec2 s1{s0.x + nv.size.x * zoom_, s0.y + nv.size.y * zoom_};
-            if (io.MousePos.x >= s0.x && io.MousePos.x <= s1.x && io.MousePos.y >= s0.y && io.MousePos.y <= s1.y) {
-                hovered_key = it->key;
-                break;
-            }
+    // Edge Hover Rationale Tooltip & Click-to-Disassembly!
+    if (hovered_relation != nullptr) {
+        const auto* fc = session.model.find_class(hovered_relation->from_class_key);
+        const auto* tc = session.model.find_class(hovered_relation->to_class_key);
+        ImGui::BeginTooltip();
+        ImGui::TextColored(ImVec4(0.48f, 0.86f, 1.0f, 1.0f), "%s  --[%s]-->  %s",
+                           fc ? session.effective_qualified_name(*fc).c_str() : hovered_relation->from_class_key.c_str(),
+                           format_relation_kind(hovered_relation->kind).c_str(),
+                           tc ? session.effective_qualified_name(*tc).c_str() : hovered_relation->to_class_key.c_str());
+        if (!hovered_relation->rationale.empty()) {
+            ImGui::TextWrapped("Why inferred: %s", hovered_relation->rationale.c_str());
         }
+        if (hovered_relation->evidence_rva != 0) {
+            ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1.0f), "Left-click wire to inspect evidence assembly");
+        }
+        ImGui::EndTooltip();
 
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hovered_relation->evidence_rva != 0 && out_nav != nullptr) {
+            selected_class_key = hovered_relation->from_class_key;
+            selection_changed = true;
+            const auto* fn = session.model.find_containing_function(hovered_relation->evidence_rva);
+            const uint32_t fn_rva = fn ? fn->rva : hovered_relation->evidence_rva;
+            out_nav->jump_to_asm = true;
+            out_nav->target_func_rva = fn_rva;
+            out_nav->label = session.format_func_display(fn_rva);
+        }
+    }
+
+    // 2. Node Click, Right-Click Context Menu Trigger & Dragging
+    if (canvas_hovered) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hovered_relation == nullptr) {
             if (!hovered_key.empty()) {
                 if (selected_class_key != hovered_key) {
                     selected_class_key = hovered_key;
                     selection_changed = true;
+                    if (neighborhood_only_) {
+                        auto_layout(session, selected_class_key);
+                        needs_initial_fit_ = true;
+                    }
                 }
                 dragging_key_ = hovered_key;
             } else {
                 dragging_key_.clear();
+            }
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && !ImGui::IsMouseDragging(ImGuiMouseButton_Right, 4.0f)) {
+            if (!hovered_key.empty()) {
+                selected_class_key = hovered_key;
+                context_menu_key_ = hovered_key;
+                selection_changed = true;
+                ImGui::OpenPopup("##GraphNodeContextPopup");
             }
         }
     }
@@ -510,34 +671,37 @@ bool ClassGraphCanvas::draw(
         }
         dl->AddRect(s0, s1, border_col, rounding, 0, border_w);
 
-        if (zoom_ >= 0.38f) {
+        if (zoom_ >= 0.16f) {
             dl->PushClipRect(s0, s1, true);
 
-            const std::string title = session.effective_qualified_name(cls);
-            dl->AddText(ImGui::GetFont(), scaled_font * 1.04f,
+            const std::string title = (zoom_ >= 0.34f) ? session.effective_qualified_name(cls) : cls.short_name;
+            dl->AddText(ImGui::GetFont(), std::max(9.5f, scaled_font * 1.05f),
                         ImVec2(s0.x + 10.0f * zoom_, s0.y + 6.0f * zoom_),
                         IM_COL32(245, 250, 255, alpha), title.c_str());
 
-            char meta_line[128];
-            const uint32_t eff_sz = session.effective_size(cls);
-            const int pct = static_cast<int>(cls.overall_confidence * 100.0 + 0.5);
-            if (eff_sz == 0) {
-                std::snprintf(meta_line, sizeof(meta_line), "sizeof: UNKNOWN  |  ev: %d%%", pct);
-            } else {
-                std::snprintf(meta_line, sizeof(meta_line), "sizeof: 0x%X%s  |  ev: %d%%%s%s",
-                              eff_sz,
-                              (cls.sources & (Evidence_SizedDelete | Evidence_OperatorNew | Evidence_PDB)) ? "" : " (min)",
-                              pct,
-                              cls.has_multiple_inheritance ? " [MI]" : "",
-                              cls.has_virtual_inheritance ? " [VI]" : "");
+            if (zoom_ >= 0.23f) {
+                char meta_line[128];
+                const uint32_t eff_sz = session.effective_size(cls);
+                const int pct = static_cast<int>(cls.overall_confidence * 100.0 + 0.5);
+                if (eff_sz == 0) {
+                    std::snprintf(meta_line, sizeof(meta_line), "sizeof: UNKNOWN  |  ev: %d%%", pct);
+                } else {
+                    std::snprintf(meta_line, sizeof(meta_line), "sizeof: 0x%X%s  |  ev: %d%%%s%s%s",
+                                  eff_sz,
+                                  (cls.sources & (Evidence_SizedDelete | Evidence_OperatorNew | Evidence_PDB)) ? "" : " (min)",
+                                  pct,
+                                  !cls.has_rtti ? " [/GR-]" : "",
+                                  cls.has_multiple_inheritance ? " [MI]" : "",
+                                  cls.has_virtual_inheritance ? " [VI]" : "");
+                }
+                dl->AddText(ImGui::GetFont(), std::max(8.0f, scaled_font * 0.82f),
+                            ImVec2(s0.x + 10.0f * zoom_, s0.y + 26.0f * zoom_),
+                            IM_COL32(215, 228, 244, alpha), meta_line);
             }
-            dl->AddText(ImGui::GetFont(), scaled_font * 0.82f,
-                        ImVec2(s0.x + 10.0f * zoom_, s0.y + 26.0f * zoom_),
-                        IM_COL32(215, 228, 244, alpha), meta_line);
 
             float cy = s0.y + hdr_h + 6.0f * zoom_;
 
-            if (show_methods_ && !cls.vtable_indices.empty()) {
+            if (zoom_ >= 0.27f && show_methods_ && !cls.vtable_indices.empty()) {
                 const auto& vt = session.model.vtables[cls.vtable_indices.front()];
                 size_t shown = 0;
                 size_t total_own = 0;
@@ -576,7 +740,7 @@ bool ClassGraphCanvas::draw(
                 }
             }
 
-            if (show_fields_ && !cls.fields.empty()) {
+            if (zoom_ >= 0.27f && show_fields_ && !cls.fields.empty()) {
                 dl->AddLine(ImVec2(s0.x + 8.0f * zoom_, cy), ImVec2(s1.x - 8.0f * zoom_, cy),
                             IM_COL32(45, 55, 70, alpha));
                 cy += 3.0f * zoom_;
@@ -614,15 +778,16 @@ bool ClassGraphCanvas::draw(
 
     if (mono_font) ImGui::PopFont();
 
-    // 4. Updated Legend (Inheritance + Subsystem Composition & Spawning!)
+    // 4. Legend + Corner Minimap
     const ImVec2 leg_p{canvas_p0.x + 12.0f, canvas_p1.y - 28.0f};
-    dl->AddRectFilled(ImVec2(leg_p.x - 6.0f, leg_p.y - 4.0f), ImVec2(leg_p.x + 585.0f, leg_p.y + 20.0f),
+    dl->AddRectFilled(ImVec2(leg_p.x - 6.0f, leg_p.y - 4.0f), ImVec2(leg_p.x + 635.0f, leg_p.y + 20.0f),
                       IM_COL32(15, 20, 28, 225), 5.0f);
     dl->AddText(leg_p, IM_COL32(115, 195, 245, 255), "Inherits");
-    dl->AddText(ImVec2(leg_p.x + 75.0f, leg_p.y), IM_COL32(190, 130, 250, 255), "MI (+off)");
-    dl->AddText(ImVec2(leg_p.x + 165.0f, leg_p.y), IM_COL32(235, 185, 65, 255), "Virtual Base");
-    dl->AddText(ImVec2(leg_p.x + 275.0f, leg_p.y), IM_COL32(82, 224, 150, 255), "Composes (Ptr)");
-    dl->AddText(ImVec2(leg_p.x + 410.0f, leg_p.y), IM_COL32(250, 146, 72, 255), "Constructs / Spawns");
+    dl->AddText(ImVec2(leg_p.x + 70.0f, leg_p.y), IM_COL32(190, 130, 250, 255), "MI (+off)");
+    dl->AddText(ImVec2(leg_p.x + 155.0f, leg_p.y), IM_COL32(235, 185, 65, 255), "Virtual Base");
+    dl->AddText(ImVec2(leg_p.x + 258.0f, leg_p.y), IM_COL32(82, 224, 150, 255), "Composes (Ptr)");
+    dl->AddText(ImVec2(leg_p.x + 382.0f, leg_p.y), IM_COL32(250, 146, 72, 255), "Spawns");
+    dl->AddText(ImVec2(leg_p.x + 450.0f, leg_p.y), IM_COL32(155, 170, 192, 230), "| Right-click node / hover wire");
 
     if (show_minimap_ && !nodes_.empty() && canvas_sz.x > 360.0f && canvas_sz.y > 260.0f) {
         const ImVec2 mm_sz{175.0f, 115.0f};
@@ -655,6 +820,65 @@ bool ClassGraphCanvas::draw(
     }
 
     dl->PopClipRect();
+
+    // 5. Right-Click Class Investigation Context Menu!
+    if (ImGui::BeginPopup("##GraphNodeContextPopup")) {
+        if (const auto* ctx_cls = session.model.find_class(context_menu_key_)) {
+            ImGui::TextColored(ImVec4(0.45f, 0.84f, 1.0f, 1.0f), "%s", session.effective_qualified_name(*ctx_cls).c_str());
+            ImGui::Separator();
+
+            if (ImGui::BeginMenu("Follow Constructors")) {
+                bool any_ctor = false;
+                for (const auto& sf : ctx_cls->special_functions) {
+                    if (sf.kind == "Constructor") {
+                        any_ctor = true;
+                        const std::string lbl = sf.name + " @ " + format_rva_hex(sf.rva);
+                        if (ImGui::MenuItem(lbl.c_str()) && out_nav != nullptr) {
+                            out_nav->jump_to_asm = true;
+                            out_nav->target_func_rva = sf.rva;
+                            out_nav->label = lbl;
+                        }
+                    }
+                }
+                if (!any_ctor) {
+                    ImGui::TextDisabled("No standalone out-of-line constructor (may be inlined)");
+                }
+                ImGui::EndMenu();
+            }
+
+            if (ImGui::BeginMenu("Who Constructs / Spawns This?")) {
+                bool any_spawner = false;
+                for (const auto& xr : session.model.xrefs) {
+                    if (xr.kind == XrefKind::ConstructsObject && xr.target_class_key == ctx_cls->key) {
+                        any_spawner = true;
+                        const std::string caller = session.format_func_display(xr.from_func_rva) + " — " + xr.detail;
+                        if (ImGui::MenuItem(caller.c_str()) && out_nav != nullptr) {
+                            out_nav->jump_to_asm = true;
+                            out_nav->target_func_rva = xr.from_func_rva;
+                            out_nav->label = session.format_func_display(xr.from_func_rva);
+                        }
+                    }
+                }
+                if (!any_spawner) {
+                    ImGui::TextDisabled("No heap/direct construction xrefs observed");
+                }
+                ImGui::EndMenu();
+            }
+
+            if (ImGui::MenuItem("Inspect Evidence, Xrefs & Layout") && out_nav != nullptr) {
+                out_nav->request_inspector_tab = 0;
+            }
+            if (ImGui::MenuItem("Open Reconstructed C++ Header (.hpp)") && out_nav != nullptr) {
+                out_nav->request_inspector_tab = 1;
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem(neighborhood_only_ ? "Exit 1-Hop Focus (Show All Subsystems)" : "Isolate 1-Hop Neighborhood")) {
+                set_neighborhood_only(!neighborhood_only_, session, ctx_cls->key);
+            }
+        }
+        ImGui::EndPopup();
+    }
+
     return selection_changed;
 }
 

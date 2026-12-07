@@ -1,7 +1,10 @@
+#include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
+
+#include <windows.h>
 
 #include <cstdio>
 #include <filesystem>
@@ -11,13 +14,22 @@
 
 namespace {
 
+std::filesystem::path get_cli_exe_dir() {
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return std::filesystem::path(buf).parent_path();
+}
+
 void print_usage() {
     std::cout <<
-        "ABI Archaeologist CLI v2.0 — C++ Binary Intelligence & Reconstruction Engine\n\n"
+        "ABI Archaeologist CLI — C++ Binary Intelligence, Calibration & Reconstruction Engine\n\n"
         "Usage:\n"
-        "  archaeologist-cli <binary.dll|exe> [options]\n\n"
+        "  archaeologist-cli <binary.dll|exe> [options]\n"
+        "  archaeologist-cli --benchmark [-o <report_dir>] [--benchmark-real <extra.dll>]\n\n"
         "Options:\n"
-        "  -o, --out <dir>           Output folder for reconstructed C++20 project (default: ./Reconstructed)\n"
+        "  -o, --out <dir>           Output folder for reconstructed C++20 project or benchmark reports\n"
+        "  --benchmark               Run multi-regime compiler corpus + calibration + real-world DLL benchmark\n"
+        "  --benchmark-real <dll>    Include an additional unfamiliar real-world PE binary in --benchmark\n"
         "  --pdb <file.pdb>          Validate & enrich reconstruction with PDB ground-truth symbols\n"
         "  --validate-pdb <file.pdb> Benchmark pure-binary inference accuracy against PDB without overwriting\n"
         "  --ida <file.json>         Import IDA / Ghidra JSON metadata (.ida_arch.json)\n"
@@ -38,9 +50,11 @@ int main(int argc, char** argv) {
 
     archaeologist::PipelineOptions pipe_opts;
     archaeologist::ExportOptions exp_opts;
-    std::filesystem::path out_dir = "Reconstructed";
+    std::filesystem::path out_dir;
     std::filesystem::path session_path;
     std::filesystem::path validate_only_pdb;
+    std::vector<std::filesystem::path> extra_real_binaries;
+    bool run_benchmark = false;
     bool do_export = true;
 
     for (int i = 1; i < argc; ++i) {
@@ -48,6 +62,10 @@ int main(int argc, char** argv) {
         if (arg == "-h" || arg == "--help") {
             print_usage();
             return 0;
+        } else if (arg == "--benchmark") {
+            run_benchmark = true;
+        } else if (arg == "--benchmark-real" && i + 1 < argc) {
+            extra_real_binaries.emplace_back(argv[++i]);
         } else if ((arg == "-o" || arg == "--out") && i + 1 < argc) {
             out_dir = argv[++i];
         } else if (arg == "--pdb" && i + 1 < argc) {
@@ -74,6 +92,46 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+
+    if (run_benchmark) {
+        const auto bin_dir = get_cli_exe_dir();
+        auto targets = archaeologist::BenchmarkEngine::discover_default_corpus(bin_dir);
+        for (const auto& ext : extra_real_binaries) {
+            if (std::filesystem::exists(ext)) {
+                targets.push_back(archaeologist::CorpusTargetSpec{
+                    "RealWorld: " + ext.filename().string(),
+                    "External Unfamiliar PE Binary",
+                    ext,
+                    {}
+                });
+            }
+        }
+        if (targets.empty()) {
+            std::cerr << "No benchmark corpus targets found in " << bin_dir.string() << "\n";
+            return 2;
+        }
+
+        std::filesystem::path cl_exe;
+#ifdef ARCHAEOLOGIST_CXX_COMPILER
+        cl_exe = ARCHAEOLOGIST_CXX_COMPILER;
+#endif
+        const auto report_dir = out_dir.empty() ? (bin_dir / "benchmark_reports") : out_dir;
+        const auto summary = archaeologist::BenchmarkEngine::run_suite(
+            targets, cl_exe, bin_dir / "benchmark_compile_scratch");
+
+        std::cout << archaeologist::BenchmarkEngine::format_markdown_report(summary) << "\n";
+
+        std::string err;
+        if (!archaeologist::BenchmarkEngine::write_reports(summary, report_dir, &err)) {
+            std::cerr << "Failed writing benchmark reports: " << err << "\n";
+            return 3;
+        }
+        std::cout << "[Benchmark Saved] " << (report_dir / "benchmark_report.md").string()
+                  << " & " << (report_dir / "benchmark_results.json").string() << "\n";
+        return 0;
+    }
+
+    if (out_dir.empty()) out_dir = "Reconstructed";
 
     if (pipe_opts.binary_path.empty()) {
         std::cerr << "Error: Missing input binary path.\n";
@@ -138,7 +196,7 @@ int main(int argc, char** argv) {
     for (const auto& fn : session.model.functions) ++fn_counts[fn.behavior];
     std::cout << "\n=== 3. Function Intelligence Breakdown (" << session.model.functions.size() << " functions) ===\n";
     for (const auto& [beh, cnt] : fn_counts) {
-        std::printf("  %-22s : %zu\n", archaeologist::format_function_behavior(beh).c_str(), cnt);
+        std::printf("  %-24s : %zu\n", archaeologist::format_function_behavior(beh).c_str(), cnt);
     }
 
     std::cout << "\n=== 4. Top Semantic Leads (Globals & Subsystem Strings) ===\n";
@@ -158,12 +216,15 @@ int main(int argc, char** argv) {
 
     if (session.pdb_validation.evaluated) {
         const auto& v = session.pdb_validation;
-        std::cout << "\n=== 5. PDB Ground-Truth Validation ===\n"
-                  << "  Matched Classes         : " << v.matched_classes << " / " << v.binary_classes_count << "\n"
-                  << "  Exact Inheritance Match : " << v.exact_inheritance_matches << " / " << v.matched_classes << "\n"
-                  << "  Exact sizeof(T) Match   : " << v.exact_sizeof_matches << " / " << v.matched_classes << "\n"
-                  << "  Exact Field Offsets     : " << v.exact_field_offset_matches << " / " << v.binary_fields_checked << "\n"
-                  << "  Compatible Field Types  : " << v.exact_field_type_matches << " / " << v.binary_fields_checked << "\n";
+        std::cout << "\n=== 5. PDB Ground-Truth Validation (TP / FP / FN) ===\n"
+                  << "  Classes TP / FP / FN    : " << v.class_tp << " / " << v.class_fp << " / " << v.class_fn
+                  << " (Prec " << static_cast<int>(v.class_precision() * 100.0 + 0.5) << "%, Rec "
+                  << static_cast<int>(v.class_recall() * 100.0 + 0.5) << "%)\n"
+                  << "  Exact sizeof(T) Claims  : " << v.sizeof_exact_tp << " / " << v.sizeof_exact_claims << " exact\n"
+                  << "  Field Offsets TP/FP/FN  : " << v.exact_field_offset_matches << " / " << v.field_offset_fp
+                  << " / " << v.field_offset_fn << " (Prec " << static_cast<int>(v.field_precision() * 100.0 + 0.5)
+                  << "%, Rec " << static_cast<int>(v.field_recall() * 100.0 + 0.5) << "%)\n"
+                  << "  Calibration Error (ECE) : " << static_cast<int>(v.expected_calibration_error() * 100.0 + 0.5) << "%\n";
     }
 
     if (do_export) {

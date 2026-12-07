@@ -9,8 +9,10 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <tchar.h>
+#include <wincodec.h>
 
 #include <filesystem>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -81,6 +83,85 @@ void CleanupDeviceD3D() {
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = nullptr; }
 }
 
+bool SaveBackBufferToPng(const std::filesystem::path& png_path) {
+    if (!g_pSwapChain || !g_pd3dDevice || !g_pd3dDeviceContext) return false;
+    std::filesystem::create_directories(png_path.parent_path());
+
+    ID3D11Texture2D* back_buf = nullptr;
+    if (FAILED(g_pSwapChain->GetBuffer(0, IID_PPV_ARGS(&back_buf))) || !back_buf) return false;
+
+    D3D11_TEXTURE2D_DESC desc{};
+    back_buf->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+
+    ID3D11Texture2D* staging = nullptr;
+    if (FAILED(g_pd3dDevice->CreateTexture2D(&desc, nullptr, &staging)) || !staging) {
+        back_buf->Release();
+        return false;
+    }
+
+    g_pd3dDeviceContext->CopyResource(staging, back_buf);
+    back_buf->Release();
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(g_pd3dDeviceContext->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+        staging->Release();
+        return false;
+    }
+
+    const UINT w = desc.Width;
+    const UINT h = desc.Height;
+    std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4u);
+    for (UINT y = 0; y < h; ++y) {
+        const auto* src = static_cast<const uint8_t*>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch;
+        auto* dst = bgra.data() + static_cast<size_t>(y) * w * 4u;
+        for (UINT x = 0; x < w; ++x) {
+            dst[x * 4 + 0] = src[x * 4 + 2]; // B
+            dst[x * 4 + 1] = src[x * 4 + 1]; // G
+            dst[x * 4 + 2] = src[x * 4 + 0]; // R
+            dst[x * 4 + 3] = 255;            // Opaque A
+        }
+    }
+    g_pd3dDeviceContext->Unmap(staging, 0);
+    staging->Release();
+
+    bool ok = false;
+    IWICImagingFactory* factory = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) && factory) {
+        IWICStream* stream = nullptr;
+        if (SUCCEEDED(factory->CreateStream(&stream)) && stream) {
+            if (SUCCEEDED(stream->InitializeFromFilename(png_path.wstring().c_str(), GENERIC_WRITE))) {
+                IWICBitmapEncoder* encoder = nullptr;
+                if (SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) && encoder) {
+                    if (SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache))) {
+                        IWICBitmapFrameEncode* frame = nullptr;
+                        if (SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && frame) {
+                            if (SUCCEEDED(frame->Initialize(nullptr)) &&
+                                SUCCEEDED(frame->SetSize(w, h))) {
+                                WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+                                if (SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
+                                    SUCCEEDED(frame->WritePixels(h, w * 4u, static_cast<UINT>(bgra.size()), bgra.data())) &&
+                                    SUCCEEDED(frame->Commit()) &&
+                                    SUCCEEDED(encoder->Commit())) {
+                                    ok = true;
+                                }
+                            }
+                            frame->Release();
+                        }
+                    }
+                    encoder->Release();
+                }
+            }
+            stream->Release();
+        }
+        factory->Release();
+    }
+    return ok;
+}
+
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
         return true;
@@ -115,7 +196,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
@@ -129,12 +210,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     HWND hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         wc.lpszClassName,
-        L"ABI Archaeologist — C++ Binary Class & ABI Project Reconstructor",
+        L"ABI Archaeologist — C++ Binary Intelligence & Reconstruction Workbench",
         WS_OVERLAPPEDWINDOW,
         80, 60, 1560, 920,
         nullptr, nullptr, wc.hInstance, nullptr);
 
-    // Enable Windows 11 dark immersive titlebar
     BOOL dark_mode = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark_mode, sizeof(dark_mode));
 
@@ -172,18 +252,30 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
     g_appUI = &app_ui;
     app_ui.initialize(hwnd, ui_font, mono_font);
 
-    // Load binary passed on command line if provided
-    if (lpCmdLine && lpCmdLine[0] != L'\0') {
+    std::filesystem::path demo_capture_dir;
+    {
         int argc = 0;
-        LPWSTR* argv = CommandLineToArgvW(lpCmdLine, &argc);
-        if (argv && argc >= 1) {
-            std::filesystem::path arg_path(argv[0]);
-            if (std::filesystem::exists(arg_path)) {
-                app_ui.handle_dropped_file(arg_path);
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argv) {
+            for (int i = 1; i < argc; ++i) {
+                const std::wstring warg = argv[i];
+                if (warg == L"--demo-capture" && i + 1 < argc) {
+                    demo_capture_dir = std::filesystem::path(argv[++i]);
+                } else if (!warg.starts_with(L"-") && std::filesystem::exists(warg)) {
+                    app_ui.handle_dropped_file(std::filesystem::path(warg));
+                }
             }
             LocalFree(argv);
         }
     }
+
+    const char* kDemoFrameNames[4] = {
+        "01_architecture_graph.png",
+        "02_neighborhood_focus.png",
+        "03_function_disassembly.png",
+        "04_reconstructed_header.png"
+    };
+    int demo_frame_counter = 0;
 
     bool done = false;
     while (!done) {
@@ -195,7 +287,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         }
         if (done) break;
 
-        if (g_SwapChainOccluded && g_pSwapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
+        if (demo_capture_dir.empty() && g_SwapChainOccluded &&
+            g_pSwapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
             Sleep(10);
             continue;
         }
@@ -206,6 +299,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
             g_pSwapChain->ResizeBuffers(0, g_ResizeWidth, g_ResizeHeight, DXGI_FORMAT_UNKNOWN, 0);
             g_ResizeWidth = g_ResizeHeight = 0;
             CreateRenderTarget();
+        }
+
+        if (!demo_capture_dir.empty()) {
+            const int stage = demo_frame_counter / 5;
+            if (stage >= 4) break;
+            if ((demo_frame_counter % 5) == 1) {
+                app_ui.apply_demo_stage(stage);
+            }
         }
 
         ImGui_ImplDX11_NewFrame();
@@ -220,7 +321,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int) {
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-        HRESULT hr = g_pSwapChain->Present(1, 0);
+        if (!demo_capture_dir.empty()) {
+            const int stage = demo_frame_counter / 5;
+            if (stage < 4 && (demo_frame_counter % 5) == 4) {
+                SaveBackBufferToPng(demo_capture_dir / kDemoFrameNames[stage]);
+            }
+            ++demo_frame_counter;
+        }
+
+        HRESULT hr = g_pSwapChain->Present(demo_capture_dir.empty() ? 1 : 0, 0);
         g_SwapChainOccluded = (hr == DXGI_STATUS_OCCLUDED);
     }
 

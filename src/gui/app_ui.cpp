@@ -279,9 +279,15 @@ void ArchaeologistAppUI::render_frame() {
     ImGui::End();
 
     ImGui::Begin("Subsystem & Class Architecture Graph");
-    if (graph_.draw(session_, selected_class_key_, mono_font_)) {
+    GraphNavigationAction nav_action;
+    if (graph_.draw(session_, selected_class_key_, mono_font_, &nav_action)) {
         disasm_lines_.clear();
         current_disasm_rva_ = 0;
+    }
+    if (nav_action.jump_to_asm && nav_action.target_func_rva != 0) {
+        jump_to_function_asm(nav_action.target_func_rva, nav_action.label);
+    } else if (nav_action.request_inspector_tab >= 0) {
+        inspector_tab_request_ = nav_action.request_inspector_tab;
     }
     ImGui::End();
 
@@ -426,6 +432,9 @@ void ArchaeologistAppUI::draw_browser_panel() {
                         selected_class_key_ = cls.key;
                         disasm_lines_.clear();
                         current_disasm_rva_ = 0;
+                        if (graph_.neighborhood_only()) {
+                            graph_.set_neighborhood_only(true, session_, selected_class_key_);
+                        }
                     }
                     ImGui::TableSetColumnIndex(1);
                     const uint32_t sz = session_.effective_size(cls);
@@ -452,11 +461,11 @@ void ArchaeologistAppUI::draw_browser_panel() {
                 "All Active Functions",
                 "Factory / Spawner",
                 "Constructor",
-                "Update / Sim Tick",
-                "Manager / Dispatch",
-                "Serializer / Hash",
+                "FP State Mutator",
+                "Virtual Dispatch / Loop",
+                "Bitwise Mix / Hash",
                 "Field Accessor",
-                "Subsystem Init",
+                "Bulk State Writer",
                 "Allocator / Free"
             };
             int cur_filter_idx = behavior_filter_ + 1;
@@ -933,15 +942,20 @@ void ArchaeologistAppUI::draw_console_panel() {
         if (ImGui::BeginTabItem("PDB Validation Scorecard")) {
             const auto& v = session_.pdb_validation;
             if (!v.evaluated) {
-                ImGui::TextDisabled("Attach a .pdb file to benchmark pure-binary inference accuracy against ground-truth symbols.");
+                ImGui::TextDisabled("Attach a .pdb file to measure TP/FP/FN precision, recall, and confidence calibration against ground-truth symbols.");
             } else {
                 ImGui::TextColored(ImVec4(0.42f, 0.90f, 0.62f, 1.0f),
-                                   "Ground-Truth Validation vs %s", v.pdb_path.c_str());
-                ImGui::BulletText("Matched Classes: %u / %u", v.matched_classes, v.binary_classes_count);
-                ImGui::BulletText("Exact Direct Inheritance Matches: %u / %u", v.exact_inheritance_matches, v.matched_classes);
-                ImGui::BulletText("Exact sizeof(Class) Matches: %u / %u", v.exact_sizeof_matches, v.matched_classes);
-                ImGui::BulletText("Exact Member Field Offsets Recovered: %u / %u", v.exact_field_offset_matches, v.binary_fields_checked);
-                ImGui::BulletText("Compatible C++ Field Types Inferred: %u / %u", v.exact_field_type_matches, v.binary_fields_checked);
+                                   "Empirical Ground-Truth Calibration vs %s (ECE: %.1f%%)",
+                                   v.pdb_path.c_str(), v.expected_calibration_error() * 100.0);
+                ImGui::BulletText("Class Discovery TP / FP / FN: %u / %u / %u  (Precision %.1f%%, Recall %.1f%%)",
+                                  v.class_tp, v.class_fp, v.class_fn, v.class_precision() * 100.0, v.class_recall() * 100.0);
+                ImGui::BulletText("Exact sizeof(T) Claims: %u / %u exact  |  Lower-Bound Claims <= True Size: %u / %u",
+                                  v.sizeof_exact_tp, v.sizeof_exact_claims, v.sizeof_bound_valid, v.sizeof_bound_claims);
+                ImGui::BulletText("Member Field Offsets TP / FP / FN: %u / %u / %u  (Precision %.1f%%, Recall %.1f%%)",
+                                  v.exact_field_offset_matches, v.field_offset_fp, v.field_offset_fn,
+                                  v.field_precision() * 100.0, v.field_recall() * 100.0);
+                ImGui::BulletText("Compatible C++ Field Types: %u / %u",
+                                  v.exact_field_type_matches, v.exact_field_offset_matches);
             }
             ImGui::EndTabItem();
         }
@@ -1001,6 +1015,44 @@ std::filesystem::path ArchaeologistAppUI::pick_folder_dialog(const wchar_t* titl
         dlg->Release();
     }
     return chosen;
+}
+
+void ArchaeologistAppUI::apply_demo_stage(int stage) {
+    if (session_.model.classes.empty()) return;
+
+    const auto* mgr = session_.model.find_class_by_name("Engine::CEntityManager");
+    const auto* plr = session_.model.find_class_by_name("Engine::CPlayer");
+
+    if (stage == 0) {
+        // Stage 0: Full Subsystem Graph + Intelligence & Xrefs on CEntityManager
+        if (mgr) selected_class_key_ = mgr->key;
+        graph_.set_neighborhood_only(false, session_, selected_class_key_);
+        inspector_tab_request_ = 0;
+    } else if (stage == 1) {
+        // Stage 1: 1-Hop Neighborhood Focus on CPlayer showing base CActor + composed CWeaponSystem + spawner CEntityManager
+        if (plr) selected_class_key_ = plr->key;
+        graph_.set_neighborhood_only(true, session_, selected_class_key_);
+        inspector_tab_request_ = 0;
+    } else if (stage == 2) {
+        // Stage 2: Function Intelligence + Annotated Zydis Disassembly of CEntityManager::SpawnLocalPlayer
+        if (mgr) {
+            selected_class_key_ = mgr->key;
+            graph_.set_neighborhood_only(true, session_, selected_class_key_);
+            for (size_t vti : mgr->vtable_indices) {
+                const auto& vt = session_.model.vtables[vti];
+                if (vt.methods.size() > 1 && vt.methods[1].target_rva != 0) {
+                    jump_to_function_asm(vt.methods[1].target_rva, session_.format_func_display(vt.methods[1].target_rva));
+                    break;
+                }
+            }
+        }
+        inspector_tab_request_ = 3;
+    } else if (stage == 3) {
+        // Stage 3: Live Reconstructed C++20 Header Preview of CEntityManager.hpp
+        if (mgr) selected_class_key_ = mgr->key;
+        graph_.set_neighborhood_only(false, session_, selected_class_key_);
+        inspector_tab_request_ = 1;
+    }
 }
 
 } // namespace archaeologist::gui

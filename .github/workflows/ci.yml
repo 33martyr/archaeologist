@@ -1,0 +1,47 @@
+name: Windows C++20 Build, Corpus Calibration & Regression CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-and-benchmark:
+    name: MSVC x64 Build + 5-Regime Corpus & Real-World DLL Regression
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake (Ninja, RelWithDebInfo)
+        run: cmake -Wno-dev -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build Core Engine, Workbench GUI, CLI & 5-Regime Corpus
+        run: cmake --build build --parallel
+
+      - name: Run End-to-End & Golden Regression CTest Suite
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Run Multi-Regime Calibration & Real-World Binary Benchmark
+        shell: pwsh
+        run: |
+          .\build\bin\archaeologist-cli.exe --benchmark -o .\build\benchmark_reports
+          if (Test-Path .\build\benchmark_reports\benchmark_report.md) {
+            Get-Content .\build\benchmark_reports\benchmark_report.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+      - name: Upload Benchmark & Calibration Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: abi-archaeologist-benchmark-reports
+          path: |
+            build/benchmark_reports/benchmark_report.md
+            build/benchmark_reports/benchmark_results.json

@@ -1,6 +1,8 @@
 #include "archaeologist/rtti_analyzer.hpp"
 #include "archaeologist/demangler.hpp"
 
+#include <Zydis/Zydis.h>
+
 #include <algorithm>
 #include <set>
 #include <unordered_map>
@@ -371,6 +373,164 @@ void RTTIAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
         }
     }
 
+    // Step 3B: Conservative `/GR-` (No-RTTI) VTable Recovery
+    // Only accepts an unclaimed `.rdata` relocated code-pointer array if `.text` contains an explicit
+    // vptr installation (`lea reg, [rip + table]; mov [obj_reg + 0], reg`), avoiding switch-table false positives.
+    uint32_t nortti_classes_found = 0;
+    if (pe.is_64bit()) {
+        ZydisDecoder dec{};
+        ZydisDecoderInit(&dec, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+
+        std::unordered_set<uint32_t> existing_vt_rvas;
+        for (const auto& vt : model.vtables) {
+            if (vt.rva != 0) existing_vt_rvas.insert(vt.rva);
+        }
+
+        auto is_candidate_vtable_head = [&](uint32_t rva) -> bool {
+            if (rva == 0 || (rva % ptr_size) != 0) return false;
+            if (existing_vt_rvas.contains(rva) || claimed_vtable_slots.contains(rva) || col_meta_slot_rvas.contains(rva)) return false;
+            if (!pe.is_rdata_or_data_rva(rva)) return false;
+            if (pe.has_relocations() && !pe.is_relocated_rva(rva)) return false;
+            auto fn0 = pe.read_ptr_as_rva(rva);
+            return fn0.has_value() && pe.is_code_rva(*fn0);
+        };
+
+        std::set<uint32_t> verified_nortti_vt_rvas;
+        auto scan_range_for_vptr_stores = [&](uint32_t begin_rva, uint32_t end_rva) {
+            uint32_t cur = begin_rva;
+            const uint32_t lim = std::min(end_rva, begin_rva + 0x500u);
+            std::unordered_map<ZydisRegister, uint32_t> reg_cand_vt;
+
+            for (int step = 0; step < 180 && cur < lim; ++step) {
+                const uint8_t* p = pe.ptr_at_rva(cur, 1);
+                if (!p) break;
+                ZydisDecodedInstruction insn{};
+                ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
+                if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, std::min<size_t>(16, lim - cur), &insn, ops))) break;
+
+                if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && insn.operand_count_visible == 2 &&
+                    ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                    ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[1].mem.base == ZYDIS_REGISTER_RIP) {
+                    ZyanU64 va = 0;
+                    if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[1], pe.image_base() + cur, &va))) {
+                        if (auto trva = pe.va_to_rva(va); trva && is_candidate_vtable_head(*trva)) {
+                            reg_cand_vt[ops[0].reg.value] = *trva;
+                        } else {
+                            reg_cand_vt.erase(ops[0].reg.value);
+                        }
+                    }
+                } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+                           ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                           ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                    auto it = reg_cand_vt.find(ops[1].reg.value);
+                    const int64_t disp = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+                    if (it != reg_cand_vt.end() && ops[0].mem.index == ZYDIS_REGISTER_NONE &&
+                        ops[0].mem.base != ZYDIS_REGISTER_RSP && disp == 0) {
+                        verified_nortti_vt_rvas.insert(it->second);
+                    }
+                } else if (insn.mnemonic == ZYDIS_MNEMONIC_CALL) {
+                    reg_cand_vt.clear();
+                }
+
+                if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
+                cur += insn.length;
+            }
+        };
+
+        for (const auto& [b, e] : pe.runtime_functions()) {
+            scan_range_for_vptr_stores(b, e);
+        }
+        for (const auto& exp : pe.exports()) {
+            if (pe.is_code_rva(exp.rva)) scan_range_for_vptr_stores(exp.rva, exp.rva + 0x200u);
+        }
+        // Also harvest direct CALL rel32 targets (for leaf `/GR-` constructors omitted from .pdata!)
+        for (const auto& [b, e] : pe.runtime_functions()) {
+            uint32_t cur = b;
+            const uint32_t lim = std::min(e, b + 0x300u);
+            for (int s = 0; s < 100 && cur < lim; ++s) {
+                const uint8_t* p = pe.ptr_at_rva(cur, 1);
+                if (!p) break;
+                ZydisDecodedInstruction insn{};
+                ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
+                if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, std::min<size_t>(16, lim - cur), &insn, ops))) break;
+                if (insn.mnemonic == ZYDIS_MNEMONIC_CALL && insn.operand_count_visible >= 1 &&
+                    ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                    ZyanU64 va = 0;
+                    if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[0], pe.image_base() + cur, &va))) {
+                        if (auto trva = pe.va_to_rva(va); trva && pe.is_code_rva(*trva) && !pe.runtime_functions().contains(*trva)) {
+                            scan_range_for_vptr_stores(*trva, *trva + 0x120u);
+                        }
+                    }
+                }
+                if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
+                cur += insn.length;
+            }
+        }
+
+        for (uint32_t vt_rva : verified_nortti_vt_rvas) {
+            if (claimed_vtable_slots.contains(vt_rva)) continue;
+            VTableInfo vt;
+            vt.rva = vt_rva;
+            vt.col_rva = 0;
+            const std::string synth_name = "AnonClass_" + format_rva_hex(vt_rva);
+            vt.owner_class_key = synth_name;
+            vt.subobject_offset = 0;
+            vt.confidence = 0.65;
+            vt.sources = Evidence_VTableScan | Evidence_Disassembly;
+
+            for (uint32_t slot = 0; slot < 256; ++slot) {
+                const uint32_t slot_rva = vt_rva + slot * ptr_size;
+                if (slot > 0 && (col_meta_slot_rvas.contains(slot_rva) ||
+                                 verified_nortti_vt_rvas.contains(slot_rva) ||
+                                 existing_vt_rvas.contains(slot_rva) ||
+                                 claimed_vtable_slots.contains(slot_rva))) {
+                    break;
+                }
+                if (pe.has_relocations() && !pe.is_relocated_rva(slot_rva)) break;
+                auto fn_rva = pe.read_ptr_as_rva(slot_rva);
+                if (!fn_rva || !pe.is_code_rva(*fn_rva)) break;
+
+                claimed_vtable_slots.insert(slot_rva);
+                VirtualMethod vm;
+                vm.slot_index = slot;
+                vm.vtable_rva = vt_rva;
+                vm.raw_entry_rva = *fn_rva;
+                vm.target_rva = *fn_rva;
+                vm.inferred_name = "Function_" + format_rva_hex(*fn_rva);
+                vm.sources = Evidence_VTableScan;
+                vm.confidence = 0.60;
+                if (const auto* imp = pe.resolve_import_target(*fn_rva)) {
+                    if (Demangler::is_purecall_symbol(imp->function_name)) {
+                        vm.is_pure_virtual = true;
+                        vm.inferred_name = "PureVirtual_" + std::to_string(slot);
+                    }
+                }
+                vt.methods.push_back(std::move(vm));
+            }
+
+            if (!vt.methods.empty()) {
+                ReconstructedClass cls;
+                cls.key = synth_name;
+                cls.full_demangled_name = synth_name;
+                cls.short_name = synth_name;
+                cls.has_rtti = false;
+                cls.domain = ClassDomain::Application;
+                cls.inferred_alignment = ptr_size;
+                cls.sources = Evidence_VTableScan | Evidence_Disassembly;
+                cls.overall_confidence = 0.50;
+
+                const size_t vt_idx = model.vtables.size();
+                model.vtables.push_back(std::move(vt));
+                cls.vtable_indices.push_back(vt_idx);
+
+                const size_t cidx = model.classes.size();
+                model.classes.push_back(std::move(cls));
+                model.class_index_by_key[synth_name] = cidx;
+                ++nortti_classes_found;
+            }
+        }
+    }
+
     // Sort each class's vtables so primary vtable (subobject_offset == 0) comes first
     for (auto& cls : model.classes) {
         std::sort(cls.vtable_indices.begin(), cls.vtable_indices.end(), [&](size_t a, size_t b) {
@@ -459,8 +619,9 @@ void RTTIAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
 
     model.rebuild_indices();
 
-    session.log("[RTTI] Discovered " + std::to_string(model.classes.size()) +
-                " RTTI classes/interfaces and " + std::to_string(model.vtables.size()) + " vtables.");
+    session.log("[RTTI] Discovered " + std::to_string(model.classes.size() - nortti_classes_found) +
+                " RTTI classes, " + std::to_string(nortti_classes_found) +
+                " no-RTTI (/GR-) vtable classes, and " + std::to_string(model.vtables.size()) + " vtables.");
 }
 
 } // namespace archaeologist

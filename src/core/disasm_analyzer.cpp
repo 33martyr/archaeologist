@@ -115,6 +115,7 @@ struct FieldObservation {
     uint32_t byte_size = 4;
     uint32_t reads = 0;
     uint32_t writes = 0;
+    uint32_t nonzero_or_reg_writes = 0;
     double float_score = 0.0;
     double double_score = 0.0;
     double bool_score = 0.0;
@@ -194,6 +195,7 @@ std::optional<uint32_t> analyze_deleting_destructor(
     uint32_t cur = func_rva;
 
     std::unordered_set<ZydisRegister> flags_aliases = { ZYDIS_REGISTER_RDX };
+    std::optional<int64_t> flags_rsp_slot;
     bool saw_flag_bit0_test = false;
     std::optional<uint32_t> pending_edx_size;
 
@@ -206,25 +208,59 @@ std::optional<uint32_t> analyze_deleting_destructor(
         ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
         if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, avail, &insn, ops))) break;
 
-        // Track copies of EDX (`mov ebx, edx`, `mov edi, edx`, etc.)
-        if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
-            ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
-            const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
-            const ZydisRegister src = canonical_gpr64(ops[1].reg.value);
-            if (flags_aliases.contains(src)) {
-                flags_aliases.insert(dst);
-            } else if (dst != ZYDIS_REGISTER_RDX) {
-                flags_aliases.erase(dst);
+        // Track stack frame adjustments for `/Od` debug home-space spills (`mov [rsp+10h], edx; sub rsp, 28h`)
+        if (insn.mnemonic == ZYDIS_MNEMONIC_PUSH && flags_rsp_slot.has_value()) {
+            *flags_rsp_slot += static_cast<int64_t>(pe.pointer_size());
+        } else if (insn.mnemonic == ZYDIS_MNEMONIC_SUB && insn.operand_count_visible >= 2 &&
+                   ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                   canonical_gpr64(ops[0].reg.value) == ZYDIS_REGISTER_RSP &&
+                   ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && flags_rsp_slot.has_value()) {
+            *flags_rsp_slot += static_cast<int64_t>(ops[1].imm.value.s);
+        }
+
+        // Track copies & `/Od` home-space spills/reloads of EDX (`mov ebx, edx`, `mov [rsp+10h], edx`, `mov eax, [rsp+38h]`)
+        if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2) {
+            if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                const ZydisRegister src = canonical_gpr64(ops[1].reg.value);
+                if (flags_aliases.contains(src)) {
+                    flags_aliases.insert(dst);
+                } else if (dst != ZYDIS_REGISTER_RDX) {
+                    flags_aliases.erase(dst);
+                }
+            } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                       canonical_gpr64(ops[0].mem.base) == ZYDIS_REGISTER_RSP &&
+                       ops[0].mem.index == ZYDIS_REGISTER_NONE &&
+                       ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       flags_aliases.contains(canonical_gpr64(ops[1].reg.value))) {
+                flags_rsp_slot = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+            } else if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                       canonical_gpr64(ops[1].mem.base) == ZYDIS_REGISTER_RSP &&
+                       ops[1].mem.index == ZYDIS_REGISTER_NONE) {
+                const int64_t disp = ops[1].mem.disp.has_displacement ? ops[1].mem.disp.value : 0;
+                const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                if (flags_rsp_slot.has_value() && disp == *flags_rsp_slot) {
+                    flags_aliases.insert(dst);
+                } else {
+                    flags_aliases.erase(dst);
+                }
             }
         }
 
-        // Detect `test dl/bl/dil, 1` characteristic of scalar deleting destructor
-        if (insn.mnemonic == ZYDIS_MNEMONIC_TEST && insn.operand_count_visible >= 2 &&
-            ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+        // Detect `test dl/bl/dil, 1`, `and eax, 1` (/Od), or `test byte ptr [rsp+slot], 1` characteristic of scalar deleting dtor
+        if ((insn.mnemonic == ZYDIS_MNEMONIC_TEST || insn.mnemonic == ZYDIS_MNEMONIC_AND) &&
+            insn.operand_count_visible >= 2 &&
             ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
             ops[1].imm.value.u == 1) {
-            if (flags_aliases.contains(canonical_gpr64(ops[0].reg.value))) {
+            if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                flags_aliases.contains(canonical_gpr64(ops[0].reg.value))) {
                 saw_flag_bit0_test = true;
+            } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                       canonical_gpr64(ops[0].mem.base) == ZYDIS_REGISTER_RSP &&
+                       ops[0].mem.index == ZYDIS_REGISTER_NONE && flags_rsp_slot.has_value()) {
+                const int64_t disp = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+                if (disp == *flags_rsp_slot) saw_flag_bit0_test = true;
             }
         }
 
@@ -293,6 +329,8 @@ void analyze_function_fields(
     // Map register -> current byte adjustment from complete object `this`
     std::unordered_map<ZydisRegister, int32_t> this_regs;
     this_regs[ZYDIS_REGISTER_RCX] = initial_this_offset;
+    std::optional<int64_t> this_rsp_slot;
+    int32_t this_rsp_suboff = initial_this_offset;
 
     // Track registers recently loaded from `[this + disp]` so if they are dereferenced we boost pointer confidence
     std::unordered_map<ZydisRegister, uint32_t> reg_loaded_from_field;
@@ -373,7 +411,15 @@ void analyze_function_fields(
             }
 
             if (op.actions & ZYDIS_OPERAND_ACTION_MASK_READ)  ++obs.reads;
-            if (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) ++obs.writes;
+            if (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) {
+                ++obs.writes;
+                const bool is_zero_imm_store =
+                    (insn.mnemonic == ZYDIS_MNEMONIC_MOV && oi == 0 && insn.operand_count_visible >= 2 &&
+                     ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && ops[1].imm.value.u == 0);
+                if (!is_zero_imm_store) {
+                    ++obs.nonzero_or_reg_writes;
+                }
+            }
             if (!obs.reads && !obs.writes) ++obs.reads;
             obs.seen_in.insert(fn_label);
 
@@ -418,8 +464,28 @@ void analyze_function_fields(
             }
         }
 
-        // Update register alias tracking (`mov rbx, rcx`, `lea rcx, [rcx + 16]`)
+        // Track stack frame shifts for `/Od` debug home-space `this` spills (`mov [rsp+8], rcx; sub rsp, 28h`)
+        if (insn.mnemonic == ZYDIS_MNEMONIC_PUSH && this_rsp_slot.has_value()) {
+            *this_rsp_slot += static_cast<int64_t>(pe.pointer_size());
+        } else if (insn.mnemonic == ZYDIS_MNEMONIC_SUB && insn.operand_count_visible >= 2 &&
+                   ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                   canonical_gpr64(ops[0].reg.value) == ZYDIS_REGISTER_RSP &&
+                   ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && this_rsp_slot.has_value()) {
+            *this_rsp_slot += static_cast<int64_t>(ops[1].imm.value.s);
+        }
+
+        // Update register alias tracking (`mov rbx, rcx`, `/Od` stack home spill/reload)
         if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+            ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+            canonical_gpr64(ops[0].mem.base) == ZYDIS_REGISTER_RSP &&
+            ops[0].mem.index == ZYDIS_REGISTER_NONE &&
+            ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const ZydisRegister src = canonical_gpr64(ops[1].reg.value);
+            if (this_regs.contains(src)) {
+                this_rsp_slot = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+                this_rsp_suboff = this_regs[src];
+            }
+        } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
             ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
             const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
             if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
@@ -433,6 +499,13 @@ void analyze_function_fields(
                     // Passed loaded field as `this` (RCX) to a member call -> object pointer!
                     out_obs[reg_loaded_from_field[src]].pointer_score += 3.5;
                 }
+            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                       canonical_gpr64(ops[1].mem.base) == ZYDIS_REGISTER_RSP &&
+                       ops[1].mem.index == ZYDIS_REGISTER_NONE &&
+                       this_rsp_slot.has_value() &&
+                       (ops[1].mem.disp.has_displacement ? ops[1].mem.disp.value : 0) == *this_rsp_slot) {
+                this_regs[dst] = this_rsp_suboff;
+                reg_loaded_from_field.erase(dst);
             } else if (ops[1].type != ZYDIS_OPERAND_TYPE_MEMORY) {
                 this_regs.erase(dst);
                 reg_loaded_from_field.erase(dst);
@@ -662,6 +735,33 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
         }
     }
 
+    // Detect `/OPT:ICF` (Identical COMDAT Folding) where unrelated root hierarchies share an identical virtual body RVA
+    std::unordered_map<uint32_t, std::set<std::string>> rva_root_families;
+    auto root_family_of = [&](const ReconstructedClass& c) -> std::string {
+        std::string root = c.key;
+        for (const auto& b : c.base_classes) {
+            if (b.offset == 0 && !b.is_virtual) root = b.class_key;
+        }
+        return root;
+    };
+    for (const auto& cls : model.classes) {
+        const std::string fam = root_family_of(cls);
+        for (size_t vti : cls.vtable_indices) {
+            for (const auto& vm : model.vtables[vti].methods) {
+                if (!vm.is_inherited_unmodified && !vm.is_pure_virtual && vm.target_rva != 0) {
+                    rva_root_families[vm.target_rva].insert(fam);
+                }
+            }
+        }
+    }
+    for (auto& vt : model.vtables) {
+        for (auto& vm : vt.methods) {
+            if (vm.target_rva != 0 && rva_root_families[vm.target_rva].size() > 1) {
+                vm.is_icf_shared = true;
+            }
+        }
+    }
+
     // Pass 1: Detect scalar/vector deleting destructors inside vtables & extract exact C++14 sized-delete `sizeof(T)`
     uint32_t sized_delete_hits = 0;
     for (auto& cls : model.classes) {
@@ -767,17 +867,50 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
     std::vector<std::pair<uint32_t, uint32_t>> funcs_to_scan(func_map.begin(), func_map.end());
 
     std::unordered_map<uint32_t, std::string> ctor_rva_to_class_key;
+    // Records inlined construction sites `(caller_rva, vptr_store_rva, base_reg)` per class key under /O2 & /LTCG!
+    struct InlinedCtorWindow {
+        uint32_t next_insn_rva = 0;
+        uint32_t func_end_rva = 0;
+        ZydisRegister obj_reg = ZYDIS_REGISTER_NONE;
+        std::unordered_map<ZydisRegister, uint32_t> init_reg_vt_rva;
+        std::unordered_set<ZydisRegister> init_rdata_regs;
+    };
+    std::unordered_map<std::string, std::vector<InlinedCtorWindow>> inlined_ctor_windows;
     uint32_t discovered_ctors = 0;
 
     for (const auto& [fn_begin, fn_end] : funcs_to_scan) {
         if (all_vtable_fn_rvas.contains(fn_begin)) continue; // Already in a vtable
         uint32_t cur = fn_begin;
-        const uint32_t limit = std::min(fn_end, fn_begin + 0x400u);
+        const uint32_t limit = std::min(fn_end, fn_begin + 0x450u);
 
+        std::unordered_set<ZydisRegister> this_aliases = { ZYDIS_REGISTER_RCX };
+        std::optional<int64_t> this_rsp_slot;
+        std::unordered_map<ZydisRegister, uint32_t> alloc_reg_sizes; // reg -> operator new(size)
+        std::unordered_map<ZydisRegister, std::pair<std::string, uint32_t>> alloc_reg_final_class; // reg -> (last_ckey, rva)
+        std::optional<uint32_t> pending_ecx_size;
         std::unordered_map<ZydisRegister, uint32_t> reg_vt_rva;
+        std::unordered_set<ZydisRegister> reg_rdata_ptr;
         std::vector<std::string> primary_vts_written_to_this0;
 
-        for (int steps = 0; steps < 120 && cur < limit; ++steps) {
+        auto commit_inlined_alloc = [&](ZydisRegister r) {
+            auto fit = alloc_reg_final_class.find(r);
+            auto sit = alloc_reg_sizes.find(r);
+            if (fit != alloc_reg_final_class.end() && sit != alloc_reg_sizes.end() && sit->second > 0) {
+                if (auto* cls = model.find_class(fit->second.first)) {
+                    if (cls->size_confidence < 0.90) {
+                        cls->inferred_size = sit->second;
+                        cls->size_confidence = 0.90;
+                        cls->sources |= Evidence_OperatorNew;
+                        cls->size_source_note = "Inlined operator new(" + std::to_string(sit->second) +
+                                                ") + final vptr store @ " + format_rva_hex(fit->second.second);
+                    }
+                }
+            }
+            alloc_reg_final_class.erase(r);
+            alloc_reg_sizes.erase(r);
+        };
+
+        for (int steps = 0; steps < 150 && cur < limit; ++steps) {
             const size_t avail = std::min<size_t>(16, limit - cur);
             const uint8_t* p = pe.ptr_at_rva(cur, 1);
             if (!p) break;
@@ -786,40 +919,134 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
             ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
             if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, avail, &insn, ops))) break;
 
-            if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && insn.operand_count_visible == 2 &&
-                ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-                ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[1].mem.base == ZYDIS_REGISTER_RIP) {
+            if (insn.mnemonic == ZYDIS_MNEMONIC_PUSH && this_rsp_slot.has_value()) {
+                *this_rsp_slot += static_cast<int64_t>(pe.pointer_size());
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_SUB && insn.operand_count_visible >= 2 &&
+                       ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       canonical_gpr64(ops[0].reg.value) == ZYDIS_REGISTER_RSP &&
+                       ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && this_rsp_slot.has_value()) {
+                *this_rsp_slot += static_cast<int64_t>(ops[1].imm.value.s);
+            }
+
+            if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+                ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                canonical_gpr64(ops[0].mem.base) == ZYDIS_REGISTER_RSP &&
+                ops[0].mem.index == ZYDIS_REGISTER_NONE &&
+                ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                this_aliases.contains(canonical_gpr64(ops[1].reg.value))) {
+                this_rsp_slot = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+                ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE && dst == ZYDIS_REGISTER_RCX) {
+                    commit_inlined_alloc(dst);
+                    const uint64_t imm = ops[1].imm.value.u;
+                    if (imm >= pe.pointer_size() && imm <= 0x100000u) {
+                        pending_ecx_size = static_cast<uint32_t>(imm);
+                    }
+                    this_aliases.erase(dst);
+                    reg_vt_rva.erase(dst);
+                    reg_rdata_ptr.erase(dst);
+                } else if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                    const ZydisRegister src = canonical_gpr64(ops[1].reg.value);
+                    if (dst != src) commit_inlined_alloc(dst);
+                    if (this_aliases.contains(src)) this_aliases.insert(dst); else this_aliases.erase(dst);
+                    if (alloc_reg_sizes.contains(src)) alloc_reg_sizes[dst] = alloc_reg_sizes[src];
+                    if (alloc_reg_final_class.contains(src)) alloc_reg_final_class[dst] = alloc_reg_final_class[src];
+                    if (reg_vt_rva.contains(src)) reg_vt_rva[dst] = reg_vt_rva[src]; else reg_vt_rva.erase(dst);
+                    if (reg_rdata_ptr.contains(src)) reg_rdata_ptr.insert(dst); else reg_rdata_ptr.erase(dst);
+                } else if (ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                           canonical_gpr64(ops[1].mem.base) == ZYDIS_REGISTER_RSP &&
+                           ops[1].mem.index == ZYDIS_REGISTER_NONE &&
+                           this_rsp_slot.has_value() &&
+                           (ops[1].mem.disp.has_displacement ? ops[1].mem.disp.value : 0) == *this_rsp_slot) {
+                    commit_inlined_alloc(dst);
+                    this_aliases.insert(dst);
+                    reg_vt_rva.erase(dst);
+                    reg_rdata_ptr.erase(dst);
+                } else {
+                    this_aliases.erase(dst);
+                    reg_vt_rva.erase(dst);
+                    reg_rdata_ptr.erase(dst);
+                    commit_inlined_alloc(dst);
+                }
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && insn.operand_count_visible == 2 &&
+                       ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[1].mem.base == ZYDIS_REGISTER_RIP) {
+                const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                this_aliases.erase(dst);
+                commit_inlined_alloc(dst);
+                reg_vt_rva.erase(dst);
+                reg_rdata_ptr.erase(dst);
                 ZyanU64 abs_va = 0;
                 if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[1], pe.image_base() + cur, &abs_va))) {
-                    if (auto rva = pe.va_to_rva(abs_va); rva && vt_rva_to_class_key.contains(*rva)) {
-                        reg_vt_rva[canonical_gpr64(ops[0].reg.value)] = *rva;
+                    if (auto rva = pe.va_to_rva(abs_va)) {
+                        if (vt_rva_to_class_key.contains(*rva)) {
+                            reg_vt_rva[dst] = *rva;
+                            reg_rdata_ptr.insert(dst);
+                        } else if (pe.is_rdata_or_data_rva(*rva)) {
+                            reg_rdata_ptr.insert(dst);
+                        }
                     }
                 }
             } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
                        ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
                        ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
                 const int64_t disp = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+                const ZydisRegister mem_base = canonical_gpr64(ops[0].mem.base);
                 auto it = reg_vt_rva.find(canonical_gpr64(ops[1].reg.value));
-                if (it != reg_vt_rva.end() && disp == 0) {
+                if (it != reg_vt_rva.end() && disp == 0 && ops[0].mem.index == ZYDIS_REGISTER_NONE) {
                     const std::string& ckey = vt_rva_to_class_key[it->second];
-                    // Check if this is a primary vtable (offset == 0)
+                    bool is_primary_vt = false;
                     for (const auto& vt : model.vtables) {
                         if (vt.rva == it->second && vt.subobject_offset == 0) {
-                            primary_vts_written_to_this0.push_back(ckey);
+                            is_primary_vt = true;
                             break;
                         }
                     }
+                    if (is_primary_vt) {
+                        if (this_aliases.contains(mem_base)) {
+                            primary_vts_written_to_this0.push_back(ckey);
+                        } else {
+                            // Inlined constructor writing `[alloc_reg + 0] = vftable` inside a caller!
+                            // Overwriting `alloc_reg_final_class[mem_base]` ensures only the MOST-DERIVED vtable
+                            // written to that heap block receives the `operator new(size)`!
+                            inlined_ctor_windows[ckey].push_back(
+                                InlinedCtorWindow{cur + insn.length, limit, mem_base, reg_vt_rva, reg_rdata_ptr});
+                            if (alloc_reg_sizes.contains(mem_base)) {
+                                alloc_reg_final_class[mem_base] = {ckey, cur};
+                            }
+                        }
+                    }
+                }
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_CALL) {
+                this_aliases.erase(ZYDIS_REGISTER_RAX);
+                this_aliases.erase(ZYDIS_REGISTER_RCX);
+                this_aliases.erase(ZYDIS_REGISTER_RDX);
+                this_aliases.erase(ZYDIS_REGISTER_R8);
+                this_aliases.erase(ZYDIS_REGISTER_R9);
+                commit_inlined_alloc(ZYDIS_REGISTER_RCX);
+                commit_inlined_alloc(ZYDIS_REGISTER_RDX);
+                commit_inlined_alloc(ZYDIS_REGISTER_R8);
+                commit_inlined_alloc(ZYDIS_REGISTER_R9);
+                commit_inlined_alloc(ZYDIS_REGISTER_RAX);
+                reg_vt_rva.clear();
+                reg_rdata_ptr.clear();
+                if (pending_ecx_size.has_value()) {
+                    alloc_reg_sizes[ZYDIS_REGISTER_RAX] = *pending_ecx_size;
+                    pending_ecx_size.reset();
                 }
             }
 
             if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
             cur += insn.length;
         }
+        // Commit any callee-saved registers holding inlined allocations at function exit
+        std::vector<ZydisRegister> rem_regs;
+        for (const auto& [r, _] : alloc_reg_final_class) rem_regs.push_back(r);
+        for (ZydisRegister r : rem_regs) commit_inlined_alloc(r);
 
         if (!primary_vts_written_to_this0.empty()) {
-            // In a constructor (even with inlined base ctors), the LAST primary vtable written to `[this+0]`
-            // is the most-derived class being constructed; in a destructor, the FIRST is the derived class
-            // and the LAST is a base class!
             const std::string& first_cls = primary_vts_written_to_this0.front();
             const std::string& last_cls = primary_vts_written_to_this0.back();
 
@@ -835,7 +1062,6 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
                 }
             }
 
-            // Also check export table if exported
             auto exp_it = pe.exports_by_rva().find(fn_begin);
             if (exp_it != pe.exports_by_rva().end() && exp_it->second.starts_with("??1")) {
                 is_dtor_order = true;
@@ -857,7 +1083,7 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
         }
     }
 
-    // Scan for `mov ecx, <size>; call alloc; ... call ctor` to infer sizes for classes without virtual dtors
+    // Scan for `mov ecx, <size>; call alloc; ... call ctor` to infer sizes for out-of-line constructors
     for (const auto& [fn_begin, fn_end] : funcs_to_scan) {
         uint32_t cur = fn_begin;
         const uint32_t limit = std::min(fn_end, fn_begin + 0x400u);
@@ -890,9 +1116,10 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
                 ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
                 ZyanU64 abs_va = 0;
                 if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[0], pe.image_base() + cur, &abs_va))) {
-                    if (auto target = pe.va_to_rva(abs_va)) {
-                        auto ctor_it = ctor_rva_to_class_key.find(*target);
-                        if (ctor_it != ctor_rva_to_class_key.end() && recent_alloc_size.has_value() && since_alloc <= 8) {
+                    if (auto raw_target = pe.va_to_rva(abs_va)) {
+                        const uint32_t target = unwrap_ilt_jmp(*raw_target);
+                        auto ctor_it = ctor_rva_to_class_key.find(target);
+                        if (ctor_it != ctor_rva_to_class_key.end() && recent_alloc_size.has_value() && since_alloc <= 10) {
                             if (auto* cls = model.find_class(ctor_it->second)) {
                                 if (cls->size_confidence < 0.90) {
                                     cls->inferred_size = *recent_alloc_size;
@@ -975,6 +1202,145 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
             analyze_function_fields(pe, dec, sf.rva, 0, sf.kind, vt_rva_to_class_name, raw_obs);
         }
 
+        // Also harvest immediate field initializations following inlined `[alloc_reg + 0] = vftable` sites (/O2 & /LTCG)
+        auto inl_it = inlined_ctor_windows.find(cls.key);
+        if (inl_it != inlined_ctor_windows.end()) {
+            for (const auto& win : inl_it->second) {
+                uint32_t cur = win.next_insn_rva;
+                const ZydisRegister tracked_reg = win.obj_reg;
+                std::unordered_map<ZydisRegister, uint32_t> local_vt_rva = win.init_reg_vt_rva;
+                std::unordered_set<ZydisRegister> local_rdata_regs = win.init_rdata_regs;
+
+                for (int s = 0; s < 24 && cur < win.func_end_rva; ++s) {
+                    const uint8_t* p = pe.ptr_at_rva(cur, 1);
+                    if (!p) break;
+                    ZydisDecodedInstruction insn{};
+                    ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
+                    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, std::min<size_t>(16, win.func_end_rva - cur), &insn, ops))) break;
+
+                    // Track RIP-relative LEA of vtables / vbtable metadata inside the window
+                    if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && insn.operand_count_visible == 2 &&
+                        ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                        ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[1].mem.base == ZYDIS_REGISTER_RIP) {
+                        const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                        if (dst == tracked_reg) break;
+                        local_vt_rva.erase(dst);
+                        local_rdata_regs.erase(dst);
+                        ZyanU64 abs_va = 0;
+                        if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[1], pe.image_base() + cur, &abs_va))) {
+                            if (auto rva = pe.va_to_rva(abs_va)) {
+                                if (vt_rva_to_class_key.contains(*rva)) {
+                                    local_vt_rva[dst] = *rva;
+                                    local_rdata_regs.insert(dst);
+                                } else if (pe.is_rdata_or_data_rva(*rva)) {
+                                    local_rdata_regs.insert(dst);
+                                }
+                            }
+                        }
+                        cur += insn.length;
+                        continue;
+                    }
+
+                    // If `tracked_reg` itself is overwritten, stop immediately!
+                    if (insn.operand_count_visible >= 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                        (ops[0].actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)) {
+                        const ZydisRegister dst = canonical_gpr64(ops[0].reg.value);
+                        if (dst == tracked_reg) break;
+                        if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+                            ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                            const ZydisRegister src = canonical_gpr64(ops[1].reg.value);
+                            if (local_vt_rva.contains(src)) local_vt_rva[dst] = local_vt_rva[src];
+                            else local_vt_rva.erase(dst);
+                            if (local_rdata_regs.contains(src)) local_rdata_regs.insert(dst);
+                            else local_rdata_regs.erase(dst);
+                        } else {
+                            local_vt_rva.erase(dst);
+                            local_rdata_regs.erase(dst);
+                        }
+                    }
+
+                    // Stop window if another vtable overwrites `[tracked_reg + 0]` (derived class taking over after inlined base ctor!)
+                    if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
+                        ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                        canonical_gpr64(ops[0].mem.base) == tracked_reg &&
+                        (!ops[0].mem.disp.has_displacement || ops[0].mem.disp.value == 0)) {
+                        break;
+                    }
+
+                    if (insn.operand_count_visible >= 2 && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                        canonical_gpr64(ops[0].mem.base) == tracked_reg &&
+                        ops[0].mem.index == ZYDIS_REGISTER_NONE &&
+                        insn.mnemonic != ZYDIS_MNEMONIC_LEA) {
+                        const int64_t disp = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+
+                        // Check if storing a vtable or `.rdata` vbtable pointer into `[tracked_reg + disp]`!
+                        if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                            const ZydisRegister src_r = canonical_gpr64(ops[1].reg.value);
+                            auto vtit = local_vt_rva.find(src_r);
+                            if (vtit != local_vt_rva.end()) {
+                                const std::string& vt_owner = vt_rva_to_class_key[vtit->second];
+                                if (vt_owner != cls.key) {
+                                    // Another base/derived subobject constructor has started at `[tracked_reg + disp]`!
+                                    break;
+                                }
+                                // Own secondary/virtual-base vftable store — not a data field!
+                                cur += insn.length;
+                                continue;
+                            }
+                            if (local_rdata_regs.contains(src_r)) {
+                                // `.rdata` pointer store (e.g. `vbtable` installation) — skip so vbptr isn't treated as data!
+                                cur += insn.length;
+                                continue;
+                            }
+                        }
+
+                        const uint32_t bsz = ops[0].size / 8u;
+                        if (disp >= static_cast<int64_t>(pe.pointer_size()) && disp <= 0x4000 && bsz >= 1 && bsz <= 8) {
+                            auto& obs = raw_obs[static_cast<uint32_t>(disp)];
+                            obs.offset = static_cast<uint32_t>(disp);
+                            if (obs.reads == 0 && obs.writes == 0) obs.byte_size = bsz;
+                            else if (bsz < obs.byte_size) obs.byte_size = bsz;
+                            ++obs.writes;
+                            obs.seen_in.insert("Constructor");
+                            if (is_sse_single_mnemonic(insn.mnemonic) && bsz == 4) {
+                                obs.float_score += 5.0;
+                                ++obs.nonzero_or_reg_writes;
+                            } else if (is_sse_double_mnemonic(insn.mnemonic) && bsz == 8) {
+                                obs.double_score += 5.0;
+                                ++obs.nonzero_or_reg_writes;
+                            } else if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                                const uint64_t uimm = ops[1].imm.value.u;
+                                if (uimm != 0) ++obs.nonzero_or_reg_writes;
+                                if (bsz == 4) {
+                                    const uint32_t imm32 = static_cast<uint32_t>(uimm);
+                                    const uint32_t exp_bits = (imm32 >> 23) & 0xFFu;
+                                    if (imm32 != 0 && exp_bits >= 0x78u && exp_bits <= 0x8Cu && (imm32 & 0xFFFFu) == 0) {
+                                        obs.float_score += 2.2;
+                                    } else {
+                                        obs.signed_int_score += 1.5;
+                                    }
+                                } else if (bsz == 1 && uimm <= 1) {
+                                    obs.bool_score += 2.6;
+                                }
+                            } else {
+                                ++obs.nonzero_or_reg_writes;
+                            }
+                        }
+                    }
+
+                    if (insn.mnemonic == ZYDIS_MNEMONIC_CALL) {
+                        if (tracked_reg == ZYDIS_REGISTER_RAX || tracked_reg == ZYDIS_REGISTER_RCX ||
+                            tracked_reg == ZYDIS_REGISTER_RDX || tracked_reg == ZYDIS_REGISTER_R8 ||
+                            tracked_reg == ZYDIS_REGISTER_R9) {
+                            break;
+                        }
+                    }
+                    if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
+                    cur += insn.length;
+                }
+            }
+        }
+
         // Analyze own/overridden virtual methods + infer signatures
         for (size_t vti : cls.vtable_indices) {
             auto& vt = model.vtables[vti];
@@ -1037,13 +1403,21 @@ void DisasmAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) {
                 mf.type_certainty = "Ambiguous 2B scalar (int16_t/uint16_t)";
                 mf.confidence = 0.55;
             } else if (obs.byte_size == 4) {
-                mf.inferred_type = "int32_t";
-                mf.type_certainty = (obs.reads > 0) ? "Medium (32-bit GPR integer ops)" : "Ambiguous 4B scalar (write-only)";
-                mf.confidence = (obs.reads > 0) ? std::min(0.82, 0.62 + 0.05 * (obs.reads + obs.writes)) : 0.48;
+                if (obs.reads == 0 && obs.nonzero_or_reg_writes == 0) {
+                    mf.inferred_type = "uint32_t";
+                    mf.type_certainty = "Unknown 4B scalar (zero-init only; int32/uint32/float)";
+                    mf.confidence = 0.40;
+                } else {
+                    mf.inferred_type = "int32_t";
+                    mf.type_certainty = (obs.reads > 0) ? "Medium (32-bit GPR integer ops)" : "Ambiguous 4B scalar (write-only)";
+                    mf.confidence = (obs.reads > 0) ? std::min(0.82, 0.62 + 0.05 * (obs.reads + obs.writes)) : 0.48;
+                }
             } else if (obs.byte_size == 8) {
                 mf.inferred_type = "uint64_t";
-                mf.type_certainty = "Ambiguous 8B (uint64_t/int64_t/undereferenced ptr)";
-                mf.confidence = 0.54;
+                mf.type_certainty = (obs.reads == 0 && obs.nonzero_or_reg_writes == 0)
+                                        ? "Unknown 8B slot (zero-init only; ptr/int64/double)"
+                                        : "Ambiguous 8B (uint64_t/int64_t/undereferenced ptr)";
+                mf.confidence = (obs.reads == 0 && obs.nonzero_or_reg_writes == 0) ? 0.38 : 0.54;
             } else {
                 mf.inferred_type = "uint8_t[" + std::to_string(obs.byte_size) + "]";
                 mf.type_certainty = "Raw byte span";

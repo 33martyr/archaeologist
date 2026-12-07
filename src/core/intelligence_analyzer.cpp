@@ -254,6 +254,7 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                     }
                 }
             }
+
             if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
             cur += insn.length;
         }
@@ -284,9 +285,9 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
     std::set<std::tuple<std::string, std::string, RelationKind>> seen_relations;
 
     auto add_class_relation = [&](const std::string& from_k, const std::string& to_k,
-                                  RelationKind kind, uint32_t ev_rva, uint32_t foff, const std::string& lbl) {
+                                  RelationKind kind, uint32_t ev_rva, uint32_t foff,
+                                  const std::string& lbl, const std::string& why) {
         if (from_k.empty() || to_k.empty() || from_k == to_k) return;
-        // Skip if `to_k` is already a base class of `from_k`
         if (const auto* fc = model.find_class(from_k)) {
             for (const auto& b : fc->base_classes) {
                 if (b.class_key == to_k) return;
@@ -295,7 +296,7 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
         auto key = std::make_tuple(from_k, to_k, kind);
         if (seen_relations.contains(key)) return;
         seen_relations.insert(key);
-        model.class_relations.push_back(ClassRelation{from_k, to_k, kind, ev_rva, foff, lbl});
+        model.class_relations.push_back(ClassRelation{from_k, to_k, kind, ev_rva, foff, lbl, why});
     };
 
     // 3. Full Function Intelligence + Xref Sweep
@@ -364,6 +365,7 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
             {ZYDIS_REGISTER_R9,  ZYDIS_REGISTER_R9}
         };
         std::unordered_map<ZydisRegister, std::string> reg_class_instance;
+        std::unordered_map<ZydisRegister, std::string> reg_loaded_vtable_class;
         if (!af.attributed_class_key.empty()) {
             reg_class_instance[ZYDIS_REGISTER_RCX] = af.attributed_class_key;
         }
@@ -414,6 +416,8 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
             }
 
             // Check operands for immediates, RIP-relative Strings/VTables/Globals, and `[this + disp]` stores
+            bool set_loaded_vtable_this_insn = false;
+            bool set_class_instance_this_insn = false;
             for (uint8_t oi = 0; oi < insn.operand_count_visible; ++oi) {
                 const auto& op = ops[oi];
                 if (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
@@ -440,6 +444,10 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
 
                     // 1. VTable reference?
                     if (auto vtit = vt_rva_to_class.find(*ref_rva); vtit != vt_rva_to_class.end()) {
+                        if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && oi == 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                            reg_loaded_vtable_class[canon_reg64(ops[0].reg.value)] = vtit->second;
+                            set_loaded_vtable_this_insn = true;
+                        }
                         model.xrefs.push_back(CrossReference{
                             XrefKind::ReferencesVTable, fn_begin, cur, *ref_rva,
                             af.attributed_class_key, vtit->second,
@@ -491,6 +499,7 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                             }
                         } else if (!is_write && oi == 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && !g.pointed_class_key.empty()) {
                             reg_class_instance[canon_reg64(ops[0].reg.value)] = g.pointed_class_key;
+                            set_class_instance_this_insn = true;
                         }
 
                         model.xrefs.push_back(CrossReference{
@@ -508,27 +517,68 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
 
                         // In a constructor: track if `[this + disp]` stores an entry parameter (`RDX`/`R8`/`R9`)
                         // OR stores a freshly constructed child class pointer (`mov [this + 0x40], rax`)!
+                        // Strictly require full pointer-width store (`op.size == ptr_bits`) and pointer-sized field (`f.size == ptr_size`)
+                        // so 32-bit writes (e.g. `mov [rcx+8], eax` after `mov eax, 1`) never upgrade a 4B field to an 8B pointer!
                         if (oi == 0 && (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) &&
                             insn.operand_count_visible >= 2 && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                            const uint32_t ptr_bits = pe.pointer_size() * 8u;
                             const ZydisRegister src_r = canon_reg64(ops[1].reg.value);
-                            if (ctor_rva_to_class.contains(fn_begin) && entry_arg_regs.contains(src_r)) {
+                            if (op.size == ptr_bits && ops[1].size == ptr_bits &&
+                                ctor_rva_to_class.contains(fn_begin) && entry_arg_regs.contains(src_r)) {
                                 ctor_arg_stored_to_offset[fn_begin][entry_arg_regs[src_r]] = static_cast<uint32_t>(disp);
                             }
-                            if (!af.attributed_class_key.empty() && reg_class_instance.contains(src_r)) {
+                            if (op.size == ptr_bits && ops[1].size == ptr_bits &&
+                                !af.attributed_class_key.empty() && reg_class_instance.contains(src_r)) {
                                 const std::string& target_ckey = reg_class_instance[src_r];
+                                bool matched_ptr_field = false;
                                 if (auto* owner_cls = model.find_class(af.attributed_class_key)) {
                                     for (auto& f : owner_cls->fields) {
-                                        if (f.offset == static_cast<uint32_t>(disp)) {
+                                        if (f.offset == static_cast<uint32_t>(disp) && f.size == pe.pointer_size()) {
                                             f.pointed_class_key = target_ckey;
                                             f.type_certainty = "High (Constructed object pointer stored)";
                                             f.confidence = std::max(f.confidence, 0.92);
+                                            matched_ptr_field = true;
                                         }
                                     }
                                 }
-                                add_class_relation(af.attributed_class_key, target_ckey,
-                                                   RelationKind::HoldsPointer, cur, static_cast<uint32_t>(disp),
-                                                   "+0x" + format_rva_hex(static_cast<uint32_t>(disp)).substr(2));
+                                if (matched_ptr_field) {
+                                    add_class_relation(
+                                        af.attributed_class_key, target_ckey,
+                                        RelationKind::HoldsPointer, cur, static_cast<uint32_t>(disp),
+                                        "+0x" + format_rva_hex(static_cast<uint32_t>(disp)).substr(2),
+                                        "Stores constructed object pointer into [this + " +
+                                            format_rva_hex(static_cast<uint32_t>(disp)) + "] @ RVA " + format_rva_hex(cur));
+                                }
                             }
+                        }
+                    }
+                } else if (op.type == ZYDIS_OPERAND_TYPE_MEMORY && oi == 0 &&
+                           (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) &&
+                           insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible >= 2 &&
+                           ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                           op.mem.index == ZYDIS_REGISTER_NONE &&
+                           (!op.mem.disp.has_displacement || op.mem.disp.value == 0)) {
+                    // Detect `/O2` / `/LTCG` INLINED constructor writing `[alloc_reg + 0] = Class::vftable`!
+                    const ZydisRegister obj_r = canon_reg64(op.mem.base);
+                    const ZydisRegister vt_r = canon_reg64(ops[1].reg.value);
+                    if (!this_aliases.contains(obj_r) && obj_r != ZYDIS_REGISTER_RSP &&
+                        reg_loaded_vtable_class.contains(vt_r)) {
+                        const std::string& inl_cls_key = reg_loaded_vtable_class[vt_r];
+                        reg_class_instance[obj_r] = inl_cls_key;
+                        constructed_class_in_body = inl_cls_key;
+                        constructed_ctor_rva = cur;
+                        const auto* tcls = model.find_class(inl_cls_key);
+                        const std::string tname = tcls ? tcls->short_name : inl_cls_key;
+                        model.xrefs.push_back(CrossReference{
+                            XrefKind::ConstructsObject, fn_begin, cur, cur,
+                            af.attributed_class_key, inl_cls_key,
+                            "Inlined vptr construction of " + tname
+                        });
+                        if (!af.attributed_class_key.empty()) {
+                            add_class_relation(
+                                af.attributed_class_key, inl_cls_key,
+                                RelationKind::Constructs, cur, 0, "spawns " + tname,
+                                "Inlined constructor installs " + tname + " vptr @ RVA " + format_rva_hex(cur));
                         }
                     }
                 }
@@ -618,8 +668,11 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                             });
 
                             if (!af.attributed_class_key.empty()) {
-                                add_class_relation(af.attributed_class_key, cit->second,
-                                                   RelationKind::Constructs, cur, 0, "spawns " + tname);
+                                add_class_relation(
+                                    af.attributed_class_key, cit->second,
+                                    RelationKind::Constructs, cur, 0, "spawns " + tname,
+                                    "Invokes " + tname + " constructor (" + format_rva_hex(target_rva) +
+                                        ") @ RVA " + format_rva_hex(cur));
                             }
 
                             // MSVC constructors return `this` in RAX!
@@ -632,8 +685,11 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                             "Calls method @ " + format_rva_hex(target_rva)
                         });
                         if (!af.attributed_class_key.empty()) {
-                            add_class_relation(af.attributed_class_key, mit->second,
-                                               RelationKind::CallsMethod, cur, 0, "calls");
+                            add_class_relation(
+                                af.attributed_class_key, mit->second,
+                                RelationKind::CallsMethod, cur, 0, "calls",
+                                "Direct call to member routine " + format_rva_hex(target_rva) +
+                                    " @ RVA " + format_rva_hex(cur));
                         }
                     }
 
@@ -652,18 +708,47 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                 reg_class_instance.erase(ZYDIS_REGISTER_RDX);
                 reg_class_instance.erase(ZYDIS_REGISTER_R8);
                 reg_class_instance.erase(ZYDIS_REGISTER_R9);
+                reg_loaded_vtable_class.clear();
                 if (!saved_rax.empty() && ctor_rva_to_class.contains(target_rva)) {
                     reg_class_instance[ZYDIS_REGISTER_RAX] = saved_rax;
                 } else {
                     reg_class_instance.erase(ZYDIS_REGISTER_RAX);
                 }
             } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
-                       ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                       ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       ops[0].size == pe.pointer_size() * 8u && ops[1].size == pe.pointer_size() * 8u) {
                 const ZydisRegister dst = canon_reg64(ops[0].reg.value);
                 const ZydisRegister src = canon_reg64(ops[1].reg.value);
                 if (this_aliases.contains(src)) this_aliases.insert(dst); else this_aliases.erase(dst);
                 if (entry_arg_regs.contains(src)) entry_arg_regs[dst] = entry_arg_regs[src]; else entry_arg_regs.erase(dst);
                 if (reg_class_instance.contains(src)) reg_class_instance[dst] = reg_class_instance[src]; else reg_class_instance.erase(dst);
+                if (reg_loaded_vtable_class.contains(src)) reg_loaded_vtable_class[dst] = reg_loaded_vtable_class[src]; else reg_loaded_vtable_class.erase(dst);
+            } else if (insn.operand_count_visible >= 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       (ops[0].actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)) {
+                // Any non-pointer-copy write (`mov eax, 1`, `xor eax, eax`, `lea`, arithmetic, memory load)
+                // invalidates stale `this` / argument / class-instance tracking on `dst`!
+                const ZydisRegister dst = canon_reg64(ops[0].reg.value);
+                this_aliases.erase(dst);
+                entry_arg_regs.erase(dst);
+                if (!set_class_instance_this_insn) {
+                    reg_class_instance.erase(dst);
+                }
+                if (!set_loaded_vtable_this_insn) {
+                    reg_loaded_vtable_class.erase(dst);
+                }
+            }
+
+            if (insn.mnemonic == ZYDIS_MNEMONIC_JMP && insn.operand_count_visible >= 1 &&
+                ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                // Follow short forward unconditional jumps (`jmp short L_done` skipping `xor eax, eax` null-alloc fallback)
+                ZyanU64 jmp_va = 0;
+                if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[0], pe.image_base() + cur, &jmp_va))) {
+                    if (auto jmp_rva = pe.va_to_rva(jmp_va);
+                        jmp_rva && *jmp_rva > cur && *jmp_rva <= cur + 16u && *jmp_rva < limit) {
+                        cur = *jmp_rva;
+                        continue;
+                    }
+                }
             }
 
             if (insn.mnemonic == ZYDIS_MNEMONIC_RET || insn.mnemonic == ZYDIS_MNEMONIC_INT3) break;
@@ -798,9 +883,13 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                         fld.pointed_class_key = passed_cls_key;
                         fld.type_certainty = "High (Interprocedural ctor arg)";
                         fld.confidence = std::max(fld.confidence, 0.90);
-                        add_class_relation(owner_cls->key, passed_cls_key,
-                                           RelationKind::HoldsPointer, ctor_rva, foff,
-                                           "+0x" + format_rva_hex(foff).substr(2));
+                        add_class_relation(
+                            owner_cls->key, passed_cls_key,
+                            RelationKind::HoldsPointer, ctor_rva, foff,
+                            "+0x" + format_rva_hex(foff).substr(2),
+                            "Constructor @ " + format_rva_hex(ctor_rva) +
+                                " stores interprocedurally-passed instance pointer into [this + " +
+                                format_rva_hex(foff) + "]");
                     }
                 }
             }
@@ -814,7 +903,10 @@ void IntelligenceAnalyzer::analyze(const PEImage& pe, AnalysisSession& session) 
                 model.class_relations.push_back(ClassRelation{
                     cls.key, b.class_key, RelationKind::Inherits, 0,
                     static_cast<uint32_t>(std::max(0, b.offset)),
-                    b.is_virtual ? "virtual base" : (b.offset > 0 ? ("+" + format_rva_hex(b.offset)) : "primary base")
+                    b.is_virtual ? "virtual base" : (b.offset > 0 ? ("+" + format_rva_hex(b.offset)) : "primary base"),
+                    b.is_virtual
+                        ? ("RTTI BaseClassDescriptor virtual base (pdisp=" + std::to_string(b.vbtable_ptr_offset) + ")")
+                        : ("RTTI BaseClassDescriptor direct base at subobject offset +" + format_rva_hex(static_cast<uint32_t>(std::max(0, b.offset))))
                 });
             }
         }

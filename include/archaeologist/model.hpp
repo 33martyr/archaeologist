@@ -108,6 +108,7 @@ struct VirtualMethod {
     bool is_destructor = false;
     bool is_deleting_destructor = false;
     bool is_inherited_unmodified = false;
+    bool is_icf_shared = false;
 
     std::string inferred_name;
     std::string mangled_name;
@@ -210,6 +211,7 @@ struct ClassRelation {
     uint32_t evidence_rva = 0;
     uint32_t field_offset = 0;
     std::string label;
+    std::string rationale;
 };
 
 // Layer B: Cross-Reference Intelligence entry
@@ -328,18 +330,60 @@ struct UserOverlay {
     void clear();
 };
 
+struct CalibrationBucket {
+    double min_conf = 0.0;
+    double max_conf = 1.0;
+    uint32_t total_predictions = 0;
+    uint32_t correct_predictions = 0;
+    double sum_predicted_conf = 0.0;
+
+    double mean_predicted() const {
+        return total_predictions > 0 ? (sum_predicted_conf / static_cast<double>(total_predictions)) : 0.0;
+    }
+    double empirical_accuracy() const {
+        return total_predictions > 0 ? (static_cast<double>(correct_predictions) / static_cast<double>(total_predictions)) : 0.0;
+    }
+};
+
 struct PdbValidationReport {
     bool evaluated = false;
     std::string pdb_path;
     uint32_t binary_classes_count = 0;
     uint32_t pdb_udt_count = 0;
+    uint32_t pdb_polymorphic_udt_count = 0;
     uint32_t matched_classes = 0;
+
+    // Measurable Class Discovery TP / FP / FN
+    uint32_t class_tp = 0;
+    uint32_t class_fp = 0;
+    uint32_t class_fn = 0;
+
     uint32_t exact_inheritance_matches = 0;
     uint32_t exact_sizeof_matches = 0;
+
+    // Measurable sizeof(T) exact vs lower-bound claims
+    uint32_t sizeof_exact_claims = 0;
+    uint32_t sizeof_exact_tp = 0;
+    uint32_t sizeof_exact_fp = 0;
+    uint32_t sizeof_bound_claims = 0;
+    uint32_t sizeof_bound_valid = 0;
+
+    // Measurable Member Field TP / FP / FN
     uint32_t binary_fields_checked = 0;
     uint32_t exact_field_offset_matches = 0;
     uint32_t exact_field_type_matches = 0;
+    uint32_t field_offset_fp = 0;
+    uint32_t field_offset_fn = 0;
+    uint32_t field_type_fp = 0;
+
+    std::vector<CalibrationBucket> calibration_buckets;
     std::vector<std::string> notes;
+
+    double class_precision() const { return (class_tp + class_fp) > 0 ? static_cast<double>(class_tp) / (class_tp + class_fp) : 1.0; }
+    double class_recall() const    { return (class_tp + class_fn) > 0 ? static_cast<double>(class_tp) / (class_tp + class_fn) : 1.0; }
+    double field_precision() const { return (exact_field_offset_matches + field_offset_fp) > 0 ? static_cast<double>(exact_field_offset_matches) / (exact_field_offset_matches + field_offset_fp) : 1.0; }
+    double field_recall() const    { return (exact_field_offset_matches + field_offset_fn) > 0 ? static_cast<double>(exact_field_offset_matches) / (exact_field_offset_matches + field_offset_fn) : 1.0; }
+    double expected_calibration_error() const;
 };
 
 struct AnalysisSession {
