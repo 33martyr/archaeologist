@@ -3,6 +3,7 @@ name: Windows C++20 Build, Corpus Calibration & Regression CI
 on:
   push:
     branches: [ "main", "master" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
@@ -28,7 +29,7 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Run End-to-End & Golden Regression CTest Suite
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --verbose
 
       - name: Run Multi-Regime Calibration & Real-World Binary Benchmark
         shell: pwsh

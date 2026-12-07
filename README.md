@@ -1,6 +1,7 @@
 # ABI Archaeologist
 
 [![Windows CI](https://github.com/33martyr/archaeologist/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **C++ Binary Intelligence & Layout Reconstruction Engine for Windows PE Binaries (`x64` / `x86`)**
 
@@ -24,7 +25,7 @@ Rather than attempting lossy pseudocode decompilation or confidently inventing f
 
 ## Empirical Benchmark Corpus & Confidence Calibration
 
-All benchmarks below are reproducible via `archaeologist-cli.exe --benchmark -o docs/benchmarks` (full report in [`docs/benchmarks/benchmark_report.md`](docs/benchmarks/benchmark_report.md)) and enforced on every push by [`tests/fixtures/expected_corpus_baseline.json`](tests/fixtures/expected_corpus_baseline.json) in GitHub Actions CI.
+All benchmarks below are reproducible via `archaeologist-cli.exe --benchmark -o docs/benchmarks` (full methodology and reproduction steps in [`BENCHMARKS.md`](BENCHMARKS.md), generated report in [`docs/benchmarks/benchmark_report.md`](docs/benchmarks/benchmark_report.md)) and enforced on every push by [`tests/fixtures/expected_corpus_baseline.json`](tests/fixtures/expected_corpus_baseline.json) in GitHub Actions CI.
 
 ### 1. Multi-Regime Compiler Corpus (Pure Stripped Binary vs. Ground-Truth PDB)
 
@@ -148,6 +149,8 @@ Run [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) ins
 ```text
 archaeologist/
 ├── .github/workflows/ci.yml          # Automated Windows MSVC build, CTest & benchmark artifact CI
+├── BENCHMARKS.md                     # Step-by-step corpus, calibration & real-world reproduction guide
+├── LICENSE                           # MIT License
 ├── CMakeLists.txt                    # C++20 CMake build (Zydis, Dear ImGui Docking, nlohmann/json, DIA SDK)
 ├── build.bat                         # One-command Visual Studio + Ninja build & CTest runner
 ├── docs/
