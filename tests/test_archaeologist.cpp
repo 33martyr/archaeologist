@@ -1,10 +1,13 @@
 #include "archaeologist/benchmark_engine.hpp"
+#include "archaeologist/binary_evolution_differ.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/intelligence_analyzer.hpp"
+#include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
+#include "archaeologist/security_surface.hpp"
 
 #include <nlohmann/json.hpp>
 #include <windows.h>
@@ -219,6 +222,196 @@ int main(int argc, char** argv) {
             CHECK_MSG(summary.aggregate_ece <= max_ece,
                       "Aggregate ECE=" + std::to_string(summary.aggregate_ece));
         }
+    }
+
+    // =========================================================================
+    // 3. v3 SECURITY SURFACE, MULTI-SIGNAL DRIVER CLASSIFICATION, EVOLUTION & PATCH LAB
+    // =========================================================================
+    // 3A. Verify PE Security Mitigations distinguish Metadata vs Structural Verification vs Enforcement
+    CHECK(session.model.security.evaluated);
+    CHECK(session.model.security.driver.role == archaeologist::BinaryRole::UserModePE);
+    CHECK(!session.model.security.mitigations.empty());
+    for (const auto& mit : session.model.security.mitigations) {
+        CHECK(!mit.metadata_claim.empty());
+        CHECK(!mit.structural_evidence.empty());
+        CHECK(!mit.enforcement_note.empty());
+    }
+    for (const auto& sec_info : session.model.security.sections) {
+        CHECK(sec_info.shannon_entropy >= 0.0 && sec_info.shannon_entropy <= 8.01);
+        CHECK(!sec_info.is_rwx);
+    }
+
+    // 3B. Verify IMAGE_SUBSYSTEM_NATIVE alone is NOT misclassified as a Kernel Driver!
+    const auto native_user_exe = bin_dir / "SampleNativeUserNT.exe";
+    CHECK_MSG(std::filesystem::exists(native_user_exe), native_user_exe.string());
+    if (std::filesystem::exists(native_user_exe)) {
+        archaeologist::AnalysisPipeline nat_pipe;
+        archaeologist::AnalysisSession nat_sess;
+        archaeologist::PipelineOptions nat_opts;
+        nat_opts.binary_path = native_user_exe;
+        CHECK_MSG(nat_pipe.run(nat_opts, nat_sess, &err), err);
+        CHECK(nat_sess.model.security.driver.pe_subsystem == IMAGE_SUBSYSTEM_NATIVE);
+        CHECK_MSG(nat_sess.model.security.driver.role == archaeologist::BinaryRole::NativeUserModeNT,
+                  "IMAGE_SUBSYSTEM_NATIVE binary with only ntdll.dll must NOT be misclassified as a kernel driver!");
+        CHECK(!nat_sess.model.security.driver.is_kernel_driver());
+    }
+
+    // 3C. Verify WDM Kernel Driver Surface, GsDriverEntry Unwrap, IRP Dispatch & CTL_CODE IOCTL Decoding
+    const auto mock_drv_sys = bin_dir / "SampleMockDriver.sys";
+    CHECK_MSG(std::filesystem::exists(mock_drv_sys), mock_drv_sys.string());
+    if (std::filesystem::exists(mock_drv_sys)) {
+        archaeologist::AnalysisPipeline drv_pipe;
+        archaeologist::AnalysisSession drv_sess;
+        archaeologist::PipelineOptions drv_opts;
+        drv_opts.binary_path = mock_drv_sys;
+        CHECK_MSG(drv_pipe.run(drv_opts, drv_sess, &err), err);
+
+        const auto& drv = drv_sess.model.security.driver;
+        CHECK(drv.is_kernel_driver());
+        CHECK(drv.role == archaeologist::BinaryRole::KernelDriver_WDM);
+        CHECK(drv.real_driver_entry_rva != 0);
+        CHECK(drv.driver_unload_rva != 0);
+
+        bool found_dev_obj = false;
+        bool found_symlink = false;
+        for (const auto& di : drv.device_interfaces) {
+            if (di.path == "\\Device\\SampleGuardDrv" && di.kind == "Device Object") found_dev_obj = true;
+            if (di.path == "\\DosDevices\\SampleGuardDrv" && di.kind == "Symbolic Link") found_symlink = true;
+        }
+        CHECK_MSG(found_dev_obj, "Expected UTF-16LE \\Device\\SampleGuardDrv discovery");
+        CHECK_MSG(found_symlink, "Expected UTF-16LE \\DosDevices\\SampleGuardDrv discovery");
+
+        bool found_irp_device_ctl = false;
+        for (const auto& sl : drv.dispatch_slots) {
+            if (sl.irp_major_index == 14 && sl.irp_major_name == "IRP_MJ_DEVICE_CONTROL" && sl.handler_rva != 0) {
+                found_irp_device_ctl = true;
+            }
+        }
+        CHECK_MSG(found_irp_device_ctl, "Expected DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] recovery");
+
+        bool found_buffered_ioctl = false;
+        bool found_neither_ioctl = false;
+        for (const auto& io : drv.ioctls) {
+            if (io.ioctl_code == 0x80006004u && io.transfer_method == "METHOD_BUFFERED" &&
+                io.required_access == "FILE_READ_ACCESS") {
+                found_buffered_ioctl = true;
+            }
+            if (io.ioctl_code == 0x8000200Bu && io.transfer_method == "METHOD_NEITHER" &&
+                io.required_access == "FILE_ANY_ACCESS" && io.risk_note.find("HIGH RISK") != std::string::npos) {
+                found_neither_ioctl = true;
+            }
+        }
+        CHECK_MSG(found_buffered_ioctl, "Expected decoded CTL_CODE 0x80006004 (METHOD_BUFFERED, FILE_READ_ACCESS)");
+        CHECK_MSG(found_neither_ioctl, "Expected decoded CTL_CODE 0x8000200B (METHOD_NEITHER, FILE_ANY_ACCESS, HIGH RISK)");
+        CHECK_MSG(drv.ioctls.size() == 2, "Expected exact 2 decoded IOCTLs with 0 64-bit constant false positives");
+
+        bool found_rdtsc_cap = false;
+        for (const auto& cap : drv_sess.model.security.capabilities) {
+            if (cap.capability.find("timestamp counter") != std::string::npos && cap.instruction_rva != 0) {
+                found_rdtsc_cap = true;
+            }
+        }
+        CHECK_MSG(found_rdtsc_cap, "Expected RVA-cited RDTSC capability finding in SampleMockDriver.sys");
+    }
+
+    // 3D. Verify Architecture-Aware Binary Evolution Differ (SampleGameEngine v1 -> v2) & IDA Annotation Export
+    const auto stripped_v2_dll = bin_dir / "stripped" / "SampleGameEngine_v2_stripped.dll";
+    CHECK_MSG(std::filesystem::exists(stripped_v2_dll), stripped_v2_dll.string());
+    if (std::filesystem::exists(stripped_v2_dll)) {
+        archaeologist::AnalysisPipeline pipe_v2;
+        archaeologist::AnalysisSession sess_v2;
+        archaeologist::PipelineOptions opts_v2;
+        opts_v2.binary_path = stripped_v2_dll;
+        opts_v2.auto_load_adjacent_pdb = false;
+        CHECK_MSG(pipe_v2.run(opts_v2, sess_v2, &err), err);
+
+        const auto evo = archaeologist::BinaryEvolutionDiffer::compare(session, sess_v2);
+        CHECK_MSG(evo.classes_added >= 1, "Expected Engine::CTelemetryService detected as Added");
+        CHECK_MSG(evo.classes_modified >= 3, "Expected CEntityManager, CPlayer, and CWeaponSystem detected as Modified");
+        CHECK_MSG(evo.abi_breaking_classes >= 3, "Expected >=3 ABI-breaking class evolutions");
+        CHECK_MSG(evo.vtables_modified >= 1, "Expected CWeaponSystem VTable expansion detected");
+        CHECK_MSG(evo.functions_modified >= 1, "Expected function implementation & dependency evolution detected");
+
+        bool saw_telemetry_added = false;
+        bool saw_mgr_new_dep = false;
+        for (const auto& cd : evo.class_diffs) {
+            if (cd.class_name == "Engine::CTelemetryService" && cd.kind == archaeologist::DiffChangeKind::Added) {
+                saw_telemetry_added = true;
+            }
+            if (cd.class_name == "Engine::CEntityManager") {
+                CHECK(cd.old_sizeof == 0x28 && cd.new_sizeof == 0x30);
+                for (const auto& rd : cd.relation_deltas) {
+                    if (rd.find("Engine::CTelemetryService") != std::string::npos) saw_mgr_new_dep = true;
+                }
+            }
+        }
+        CHECK_MSG(saw_telemetry_added, "Expected Engine::CTelemetryService in class_diffs");
+        CHECK_MSG(saw_mgr_new_dep, "Expected CEntityManager -> CTelemetryService new dependency delta");
+
+        const auto evo_out = bin_dir / "test_bench_scratch" / "evo_diff_test";
+        CHECK_MSG(archaeologist::BinaryEvolutionDiffer::write_reports(evo, evo_out, &err), err);
+        CHECK(std::filesystem::exists(evo_out / "evolution_report.md"));
+        CHECK(std::filesystem::exists(evo_out / "evolution_diff.json"));
+
+        // Verify IDA annotation & security JSON bundles are emitted by ProjectExporter
+        archaeologist::ExportOptions eopts;
+        eopts.emit_html_report = false;
+        const auto ida_out = bin_dir / "test_bench_scratch" / "ida_bundle_test";
+        CHECK_MSG(archaeologist::ProjectExporter::export_project(sess_v2, ida_out, eopts, nullptr, &err), err);
+        CHECK(std::filesystem::exists(ida_out / "metadata" / "ida_annotations.json"));
+        CHECK(std::filesystem::exists(ida_out / "metadata" / "security_surface.json"));
+    }
+
+    // 3E. Verify Controlled Patch Lab (SHA-256 Verification, Instruction-Aligned NOP, CheckSum & Exact Revert)
+    {
+        CHECK(!pipeline.pe_image().exports().empty());
+        const uint32_t target_fn_rva = pipeline.pe_image().exports().front().rva;
+        archaeologist::PatchHunk hunk;
+        CHECK_MSG(archaeologist::ControlledPatchLab::create_instruction_aligned_nop_hunk(
+                      pipeline.pe_image(), target_fn_rva, 4, "Test fault-injection NOP hunk", hunk, &err),
+                  err);
+        CHECK(hunk.expected_original_bytes.size() >= 4);
+        CHECK(hunk.expected_original_bytes.size() == hunk.patched_bytes.size());
+
+        archaeologist::PatchManifest manifest;
+        manifest.target_file_name = stripped_dll.filename().string();
+        manifest.original_sha256 = archaeologist::ControlledPatchLab::compute_sha256_hex(pipeline.pe_image().raw_bytes());
+        manifest.notes = "Automated round-trip Controlled Patch Lab test";
+        manifest.hunks.push_back(hunk);
+        CHECK(manifest.original_sha256.size() == 64);
+
+        const auto patch_dir = bin_dir / "test_bench_scratch" / "patch_lab_test";
+        const auto manifest_path = patch_dir / "test.archpatch";
+        const auto patched_dll = patch_dir / "SampleGameEngine_patched.dll";
+        const auto restored_dll = patch_dir / "SampleGameEngine_restored.dll";
+
+        CHECK_MSG(archaeologist::ControlledPatchLab::save_manifest(manifest, manifest_path, &err), err);
+        archaeologist::PatchManifest loaded_manifest;
+        CHECK_MSG(archaeologist::ControlledPatchLab::load_manifest(manifest_path, loaded_manifest, &err), err);
+
+        // Must refuse destructive in-place overwrite of source binary!
+        std::string expected_refusal;
+        CHECK(!archaeologist::ControlledPatchLab::apply_manifest(stripped_dll, loaded_manifest, stripped_dll, &expected_refusal));
+
+        CHECK_MSG(archaeologist::ControlledPatchLab::apply_manifest(stripped_dll, loaded_manifest, patched_dll, &err), err);
+        const std::string patched_sha = archaeologist::ControlledPatchLab::compute_file_sha256_hex(patched_dll, &err);
+        CHECK(patched_sha != manifest.original_sha256);
+
+        // Verify updated PE OptionalHeader.CheckSum matches computed RFC-1071 PE checksum!
+        archaeologist::PEImage patched_pe;
+        CHECK_MSG(patched_pe.load(patched_dll, &err), err);
+        archaeologist::AnalysisSession patched_sess;
+        archaeologist::SecuritySurfaceAnalyzer::analyze(patched_pe, patched_sess);
+        CHECK(patched_sess.model.security.pe_checksum_header == patched_sess.model.security.pe_checksum_computed);
+
+        // Revert and verify byte-exact SHA-256 restoration!
+        CHECK_MSG(archaeologist::ControlledPatchLab::revert_and_verify(
+                      patched_dll, loaded_manifest, restored_dll,
+                      session.model.security.pe_checksum_header, &err),
+                  err);
+        const std::string restored_sha = archaeologist::ControlledPatchLab::compute_file_sha256_hex(restored_dll, &err);
+        CHECK_MSG(restored_sha == manifest.original_sha256,
+                  "Restored binary SHA-256 must match original binary byte-for-byte!");
     }
 
     if (g_failures == 0) {

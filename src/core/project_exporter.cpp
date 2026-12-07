@@ -845,6 +845,128 @@ bool ProjectExporter::export_project(
             }.dump(2);
         }
 
+        // Emit metadata/security_surface.json & metadata/ida_annotations.json (for ida_apply_archaeologist.py)
+        {
+            const auto& sec = session.model.security;
+            nlohmann::json jmits = nlohmann::json::array();
+            for (const auto& m : sec.mitigations) {
+                jmits.push_back({
+                    {"name", m.name},
+                    {"status", m.status},
+                    {"metadata_claim", m.metadata_claim},
+                    {"structural_evidence", m.structural_evidence},
+                    {"enforcement_note", m.enforcement_note},
+                    {"is_warning", m.is_warning}
+                });
+            }
+            nlohmann::json jioctls = nlohmann::json::array();
+            for (const auto& io : sec.driver.ioctls) {
+                jioctls.push_back({
+                    {"ioctl_code", format_rva_hex(io.ioctl_code)},
+                    {"device_type", format_rva_hex(io.device_type)},
+                    {"function_code", format_rva_hex(io.function_code)},
+                    {"transfer_method", io.transfer_method},
+                    {"required_access", io.required_access},
+                    {"handler_rva", format_rva_hex(io.handler_func_rva)},
+                    {"cmp_insn_rva", format_rva_hex(io.cmp_insn_rva)},
+                    {"risk_note", io.risk_note}
+                });
+            }
+            nlohmann::json jcaps = nlohmann::json::array();
+            for (const auto& c : sec.capabilities) {
+                jcaps.push_back({
+                    {"category", c.category},
+                    {"capability", c.capability},
+                    {"status", c.status},
+                    {"function_rva", format_rva_hex(c.function_rva)},
+                    {"instruction_rva", format_rva_hex(c.instruction_rva)},
+                    {"confidence", c.confidence},
+                    {"evidence", c.evidence}
+                });
+            }
+            std::ofstream sofs(meta_dir / "security_surface.json");
+            sofs << nlohmann::json{
+                {"binary_role", format_binary_role(sec.driver.role)},
+                {"role_evidence", sec.driver.classification_evidence},
+                {"mitigations", std::move(jmits)},
+                {"ioctls", std::move(jioctls)},
+                {"capabilities", std::move(jcaps)}
+            }.dump(2);
+
+            // IDA Pro annotation bundle (`tools/ida_apply_archaeologist.py`)
+            nlohmann::json ida_structs = nlohmann::json::array();
+            for (const auto& cls : session.model.classes) {
+                if (opts.exclude_runtime_stl && cls.domain == ClassDomain::RuntimeOrSTL) continue;
+                const std::string cname = sanitize_cpp_identifier(session.effective_qualified_name(cls), "ReconstructedStruct");
+                std::ostringstream cdecl_oss;
+                cdecl_oss << "struct " << cname << " { void* vftable; ";
+                uint32_t cursor = session.model.binary.pointer_size;
+                for (const auto& f : cls.fields) {
+                    if (f.offset < cursor) continue;
+                    if (f.offset > cursor) {
+                        cdecl_oss << "unsigned char pad_" << std::hex << cursor << "[0x" << (f.offset - cursor) << "]; ";
+                        cursor = f.offset;
+                    }
+                    std::string ftype = session.effective_field_type(cls, f);
+                    if (ftype.find("::") != std::string::npos || ftype.ends_with("*")) ftype = "void*";
+                    cdecl_oss << ftype << " " << sanitize_cpp_identifier(session.effective_field_name(cls, f), "field") << "; ";
+                    cursor = f.offset + f.size;
+                }
+                const uint32_t eff_sz = session.effective_size(cls);
+                if (eff_sz > cursor) {
+                    cdecl_oss << "unsigned char pad_tail[0x" << std::hex << (eff_sz - cursor) << "]; ";
+                }
+                cdecl_oss << "};";
+                ida_structs.push_back({
+                    {"name", cname},
+                    {"sizeof", eff_sz},
+                    {"c_struct_decl", cdecl_oss.str()}
+                });
+            }
+
+            nlohmann::json ida_vts = nlohmann::json::array();
+            for (const auto& vt : session.model.vtables) {
+                if (vt.rva == 0) continue;
+                ida_vts.push_back({
+                    {"rva", format_rva_hex(vt.rva)},
+                    {"label", sanitize_cpp_identifier(vt.owner_class_key, "Class") + "_vftable_" + format_rva_hex(vt.rva)}
+                });
+            }
+
+            nlohmann::json ida_fns = nlohmann::json::array();
+            for (const auto& fn : session.model.functions) {
+                std::string why;
+                for (size_t ri = 0; ri < fn.reasons.size(); ++ri) {
+                    if (ri > 0) why += "; ";
+                    why += fn.reasons[ri];
+                }
+                ida_fns.push_back({
+                    {"rva", format_rva_hex(fn.rva)},
+                    {"name", sanitize_cpp_identifier(session.format_func_display(fn.rva), "arch_fn")},
+                    {"comment", "Role: " + format_function_behavior(fn.behavior) + " — " + why}
+                });
+            }
+
+            nlohmann::json ida_sec = nlohmann::json::array();
+            for (const auto& c : sec.capabilities) {
+                if (c.instruction_rva == 0) continue;
+                ida_sec.push_back({
+                    {"instruction_rva", format_rva_hex(c.instruction_rva)},
+                    {"comment", "[" + c.category + "] " + c.capability + " (" + c.evidence + ")"}
+                });
+            }
+
+            std::ofstream iofs(meta_dir / "ida_annotations.json");
+            iofs << nlohmann::json{
+                {"schema", "abi_archaeologist_ida_annotations_v1"},
+                {"binary", session.model.binary.file_name},
+                {"structs", std::move(ida_structs)},
+                {"vtables", std::move(ida_vts)},
+                {"functions", std::move(ida_fns)},
+                {"security_findings", std::move(ida_sec)}
+            }.dump(2);
+        }
+
         // Emit Reconstructed/CMakeLists.txt so exported C++ project builds out of the box
         if (opts.emit_cmake_project) {
             std::ofstream ofs(out_dir / "CMakeLists.txt");

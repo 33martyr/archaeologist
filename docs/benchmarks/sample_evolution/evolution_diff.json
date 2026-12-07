@@ -1,0 +1,250 @@
+{
+  "baseline_binary": "SampleGameEngine_stripped.dll",
+  "class_diffs": [
+    {
+      "abi_breaking": true,
+      "breaking_reasons": [
+        "sizeof(Engine::CEntityManager) changed: 0x28 -> 0x30"
+      ],
+      "change": "modified",
+      "class_name": "Engine::CEntityManager",
+      "field_deltas": [
+        "Member at +0x20 changed type: int32_t -> Engine::CTelemetryService*",
+        "Added member at +0x28: int32_t field_0x28"
+      ],
+      "new_sizeof": 48,
+      "new_vtable_slots": 4,
+      "old_sizeof": 40,
+      "old_vtable_slots": 4,
+      "relation_deltas": [
+        "+ Gained relationship: ComposesPtr -> Engine::CTelemetryService",
+        "+ Gained relationship: Constructs -> Engine::CTelemetryService"
+      ]
+    },
+    {
+      "abi_breaking": true,
+      "breaking_reasons": [
+        "sizeof(Engine::CPlayer) changed: 0x50 -> 0x58"
+      ],
+      "change": "modified",
+      "class_name": "Engine::CPlayer",
+      "field_deltas": [
+        "Added member at +0x50: double field_0x50"
+      ],
+      "new_sizeof": 88,
+      "new_vtable_slots": 8,
+      "old_sizeof": 80,
+      "old_vtable_slots": 8,
+      "relation_deltas": []
+    },
+    {
+      "abi_breaking": false,
+      "breaking_reasons": [],
+      "change": "added",
+      "class_name": "Engine::CTelemetryService",
+      "field_deltas": [],
+      "new_sizeof": 24,
+      "new_vtable_slots": 3,
+      "old_sizeof": 0,
+      "old_vtable_slots": 0,
+      "relation_deltas": []
+    },
+    {
+      "abi_breaking": true,
+      "breaking_reasons": [
+        "Primary VTable slot count changed: 3 -> 4"
+      ],
+      "change": "modified",
+      "class_name": "Engine::CWeaponSystem",
+      "field_deltas": [
+        "Member at +0x10 changed type: float -> uint64_t"
+      ],
+      "new_sizeof": 24,
+      "new_vtable_slots": 4,
+      "old_sizeof": 24,
+      "old_vtable_slots": 3,
+      "relation_deltas": []
+    }
+  ],
+  "function_diffs": [
+    {
+      "callee_delta": 2,
+      "change": "modified",
+      "evidence": [
+        "Instructions +13 (11 @ 0x1940 -> 24 @ 0x1990)",
+        "+2 internal callee dependency delta",
+        "New string reference: \"[EntityManager] Initialized world registry v2 + telemetry\""
+      ],
+      "new_behavior": "Constructor",
+      "new_insn_count": 24,
+      "new_rva": "0x1990",
+      "old_behavior": "Constructor",
+      "old_insn_count": 11,
+      "old_rva": "0x1940",
+      "semantic_id": "Engine::CEntityManager::Constructor#0"
+    },
+    {
+      "callee_delta": 0,
+      "change": "modified",
+      "evidence": [
+        "Instructions +6 (35 @ 0x23B0 -> 41 @ 0x2580)",
+        "Behavioral role shifted: Bulk State Writer -> Virtual Dispatch / Loop"
+      ],
+      "new_behavior": "Virtual Dispatch / Loop",
+      "new_insn_count": 41,
+      "new_rva": "0x2580",
+      "old_behavior": "Bulk State Writer",
+      "old_insn_count": 35,
+      "old_rva": "0x23B0",
+      "semantic_id": "Engine::CEntityManager::vslot#1"
+    },
+    {
+      "callee_delta": 0,
+      "change": "modified",
+      "evidence": [
+        "Instructions +13 (8 @ 0x2460 -> 21 @ 0x2640)",
+        "Behavioral role shifted: Field Accessor -> Virtual Dispatch / Loop"
+      ],
+      "new_behavior": "Virtual Dispatch / Loop",
+      "new_insn_count": 21,
+      "new_rva": "0x2640",
+      "old_behavior": "Field Accessor",
+      "old_insn_count": 8,
+      "old_rva": "0x2460",
+      "semantic_id": "Engine::CEntityManager::vslot#3"
+    },
+    {
+      "callee_delta": 0,
+      "change": "modified",
+      "evidence": [
+        "Instructions +2 (34 @ 0x19E0 -> 36 @ 0x1A80)"
+      ],
+      "new_behavior": "Constructor",
+      "new_insn_count": 36,
+      "new_rva": "0x1A80",
+      "old_behavior": "Constructor",
+      "old_insn_count": 34,
+      "old_rva": "0x19E0",
+      "semantic_id": "Engine::CPlayer::Constructor#0"
+    },
+    {
+      "callee_delta": 0,
+      "change": "modified",
+      "evidence": [
+        "Instructions +6 (24 @ 0x2530 -> 30 @ 0x2740)"
+      ],
+      "new_behavior": "FP State Mutator",
+      "new_insn_count": 30,
+      "new_rva": "0x2740",
+      "old_behavior": "FP State Mutator",
+      "old_insn_count": 24,
+      "old_rva": "0x2530",
+      "semantic_id": "Engine::CPlayer::vslot#1"
+    },
+    {
+      "callee_delta": 0,
+      "change": "modified",
+      "evidence": [
+        "Instructions +10 (9 @ 0x2110 -> 19 @ 0x2220)",
+        "Behavioral role shifted: Unknown -> FP State Mutator"
+      ],
+      "new_behavior": "FP State Mutator",
+      "new_insn_count": 19,
+      "new_rva": "0x2220",
+      "old_behavior": "Unknown",
+      "old_insn_count": 9,
+      "old_rva": "0x2110",
+      "semantic_id": "Engine::CPlayer::vslot#6"
+    },
+    {
+      "callee_delta": 0,
+      "change": "added",
+      "evidence": [
+        "New routine @ RVA 0x1D20 (10 insns)"
+      ],
+      "new_behavior": "Constructor",
+      "new_insn_count": 10,
+      "new_rva": "0x1D20",
+      "old_behavior": "",
+      "old_insn_count": 0,
+      "old_rva": "0x0",
+      "semantic_id": "Engine::CTelemetryService::Constructor#0"
+    },
+    {
+      "callee_delta": 0,
+      "change": "added",
+      "evidence": [
+        "New routine @ RVA 0x2160 (11 insns)"
+      ],
+      "new_behavior": "Deleting Dtor",
+      "new_insn_count": 11,
+      "new_rva": "0x2160",
+      "old_behavior": "",
+      "old_insn_count": 0,
+      "old_rva": "0x0",
+      "semantic_id": "Engine::CTelemetryService::vslot#0"
+    },
+    {
+      "callee_delta": 0,
+      "change": "added",
+      "evidence": [
+        "New routine @ RVA 0x2420 (15 insns)"
+      ],
+      "new_behavior": "Bitwise Mix / Hash",
+      "new_insn_count": 15,
+      "new_rva": "0x2420",
+      "old_behavior": "",
+      "old_insn_count": 0,
+      "old_rva": "0x0",
+      "semantic_id": "Engine::CTelemetryService::vslot#1"
+    },
+    {
+      "callee_delta": 0,
+      "change": "added",
+      "evidence": [
+        "New routine @ RVA 0x2370 (2 insns)"
+      ],
+      "new_behavior": "Field Accessor",
+      "new_insn_count": 2,
+      "new_rva": "0x2370",
+      "old_behavior": "",
+      "old_insn_count": 0,
+      "old_rva": "0x0",
+      "semantic_id": "Engine::CTelemetryService::vslot#2"
+    },
+    {
+      "callee_delta": 0,
+      "change": "added",
+      "evidence": [
+        "New routine @ RVA 0x2470 (6 insns)"
+      ],
+      "new_behavior": "Unknown",
+      "new_insn_count": 6,
+      "new_rva": "0x2470",
+      "old_behavior": "",
+      "old_insn_count": 0,
+      "old_rva": "0x0",
+      "semantic_id": "Engine::CWeaponSystem::vslot#3"
+    }
+  ],
+  "schema": "abi_archaeologist_evolution_v1",
+  "security_deltas": {
+    "capability_changes": [
+      "+ New capability: [Environment & Telemetry] Reads CPU timestamp counter (high-res timing / anti-debug delta) (Executes RDTSC/RDTSCP @ RVA 0x2431)"
+    ],
+    "ioctl_changes": [],
+    "mitigation_changes": []
+  },
+  "summary": {
+    "abi_breaking_classes": 3,
+    "classes_added": 1,
+    "classes_modified": 3,
+    "classes_removed": 0,
+    "classes_unchanged": 12,
+    "functions_added": 5,
+    "functions_modified": 6,
+    "functions_removed": 0,
+    "vtables_modified": 1
+  },
+  "updated_binary": "SampleGameEngine_v2_stripped.dll"
+}

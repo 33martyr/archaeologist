@@ -86,7 +86,19 @@ void ArchaeologistAppUI::initialize(void* native_hwnd, ImFont* ui_font, ImFont* 
     ui_font_ = ui_font;
     mono_font_ = mono_font;
     apply_archaeologist_theme();
-    session_.log("[ABI Archaeologist v2] C++ Binary Intelligence & Reconstruction Engine ready.");
+    session_.log("[ABI Archaeologist v3] C++ Binary Architecture, Security Surface & Evolution Engine ready.");
+}
+
+std::filesystem::path ArchaeologistAppUI::find_sample_v2_dll_path() const {
+    wchar_t exe_buf[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exe_buf, MAX_PATH) > 0) {
+        const auto exe_dir = std::filesystem::path(exe_buf).parent_path();
+        const auto stripped = exe_dir / "stripped" / "SampleGameEngine_v2_stripped.dll";
+        if (std::filesystem::exists(stripped)) return stripped;
+        const auto direct = exe_dir / "SampleGameEngine_v2.dll";
+        if (std::filesystem::exists(direct)) return direct;
+    }
+    return {};
 }
 
 std::filesystem::path ArchaeologistAppUI::find_sample_dll_path() const {
@@ -118,6 +130,7 @@ bool ArchaeologistAppUI::load_binary(const std::filesystem::path& binary_path) {
     selected_class_key_.clear();
     disasm_lines_.clear();
     current_disasm_rva_ = 0;
+    has_evolution_report_ = false;
 
     for (const auto& c : session_.model.classes) {
         if (c.domain == ClassDomain::Application && !c.fields.empty()) {
@@ -127,6 +140,9 @@ bool ArchaeologistAppUI::load_binary(const std::filesystem::path& binary_path) {
     }
     if (selected_class_key_.empty() && !session_.model.classes.empty()) {
         selected_class_key_ = session_.model.classes.front().key;
+    }
+    if (selected_class_key_.empty() && session_.model.security.evaluated) {
+        inspector_tab_request_ = 4; // Focus Security & Driver Surface automatically on non-C++ / .sys binaries
     }
 
     size_t app_cls = 0;
@@ -138,6 +154,33 @@ bool ArchaeologistAppUI::load_binary(const std::filesystem::path& binary_path) {
                      std::to_string(app_cls) + " app classes, " +
                      std::to_string(session_.model.functions.size()) + " functions, " +
                      std::to_string(session_.model.xrefs.size()) + " xrefs";
+    return true;
+}
+
+bool ArchaeologistAppUI::compare_with_binary(const std::filesystem::path& updated_binary_path) {
+    if (session_.model.binary.file_path.empty()) {
+        status_banner_ = "Load a baseline PE binary (Version A) first before running Binary Evolution Diff.";
+        return false;
+    }
+    PipelineOptions opts_b;
+    opts_b.binary_path = updated_binary_path;
+    opts_b.auto_load_adjacent_pdb = false;
+    diff_session_ = AnalysisSession{};
+    std::string err;
+    if (!diff_pipeline_.run(opts_b, diff_session_, &err)) {
+        status_banner_ = "Diff target error: " + err;
+        session_.log("[Evolution Error] " + err);
+        return false;
+    }
+    evolution_report_ = BinaryEvolutionDiffer::compare(session_, diff_session_);
+    has_evolution_report_ = true;
+    inspector_tab_request_ = 5; // Focus Binary Evolution tab
+    status_banner_ = "Evolution Diff: " + evolution_report_.baseline_binary + " -> " +
+                     evolution_report_.updated_binary + " (" +
+                     std::to_string(evolution_report_.classes_added) + " added, " +
+                     std::to_string(evolution_report_.classes_modified) + " modified, " +
+                     std::to_string(evolution_report_.abi_breaking_classes) + " ABI-breaking)";
+    session_.log("[Evolution] " + status_banner_);
     return true;
 }
 
@@ -341,6 +384,21 @@ void ArchaeologistAppUI::draw_toolbar() {
         auto p = open_file_dialog(L"IDA Archaeologist JSON (*.json)\0*.json\0All Files (*.*)\0*.*\0",
                                   L"Import IDA / External Tool JSON");
         if (!p.empty()) import_ida_json(p);
+    }
+    ImGui::SameLine();
+
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.38f, 0.24f, 0.52f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.48f, 0.32f, 0.65f, 1.0f));
+    if (ImGui::Button("Compare Version (Diff)...")) {
+        auto p = open_file_dialog(L"PE Binaries (*.dll;*.exe;*.sys)\0*.dll;*.exe;*.sys\0All Files (*.*)\0*.*\0",
+                                  L"Select Updated Binary (Version B) for Architecture Evolution Diff");
+        if (!p.empty()) compare_with_binary(p);
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::SameLine();
+
+    if (ImGui::Button("Security Surface")) {
+        inspector_tab_request_ = 4;
     }
     ImGui::SameLine();
 
@@ -587,25 +645,33 @@ void ArchaeologistAppUI::draw_browser_panel() {
 }
 
 void ArchaeologistAppUI::draw_inspector_panel() {
-    const ReconstructedClass* cls = session_.model.find_class(selected_class_key_);
-    if (!cls) {
-        ImGui::TextDisabled("Select a class, function, or semantic lead to inspect its evidence, cross-references, and layout.");
+    if (session_.model.binary.file_path.empty()) {
+        ImGui::TextDisabled("Load or drop a PE binary (.dll, .exe, or .sys) to inspect architecture, security surface, and evolution.");
         return;
     }
 
-    const uint32_t eff_sz = session_.effective_size(*cls);
-    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "%s", session_.effective_qualified_name(*cls).c_str());
-    ImGui::SameLine();
-    if (eff_sz == 0) {
-        ImGui::TextColored(ImVec4(0.95f, 0.62f, 0.28f, 1.0f), "(sizeof: UNKNOWN | %s)", format_evidence_sources(cls->sources).c_str());
+    const ReconstructedClass* cls = session_.model.find_class(selected_class_key_);
+    if (cls) {
+        const uint32_t eff_sz = session_.effective_size(*cls);
+        ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "%s", session_.effective_qualified_name(*cls).c_str());
+        ImGui::SameLine();
+        if (eff_sz == 0) {
+            ImGui::TextColored(ImVec4(0.95f, 0.62f, 0.28f, 1.0f), "(sizeof: UNKNOWN | %s)", format_evidence_sources(cls->sources).c_str());
+        } else {
+            ImGui::TextDisabled("(sizeof 0x%X | %s)", eff_sz, format_evidence_sources(cls->sources).c_str());
+        }
     } else {
-        ImGui::TextDisabled("(sizeof 0x%X | %s)", eff_sz, format_evidence_sources(cls->sources).c_str());
+        ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "%s", session_.model.binary.file_name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%s)", format_binary_role(session_.model.security.driver.role).c_str());
     }
 
     if (ImGui::BeginTabBar("##InspectorTabsV2")) {
+        if (cls) {
         // TAB 1: Evidence, Xrefs & Layout Intelligence (Primary tab!)
         ImGuiTabItemFlags ev_flags = (inspector_tab_request_ == 0) ? ImGuiTabItemFlags_SetSelected : 0;
         if (ImGui::BeginTabItem("Intelligence & Xrefs", nullptr, ev_flags)) {
+            if (inspector_tab_request_ == 0) inspector_tab_request_ = -1;
             ImGui::BeginChild("##IntelScroll", ImVec2(0.0f, 0.0f), false);
 
             // Section A: 4-Axis Explainable Confidence Breakdown
@@ -831,6 +897,7 @@ void ArchaeologistAppUI::draw_inspector_panel() {
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
+        } // end if (cls)
 
         // TAB 4: Function Intelligence + Annotated Zydis Disassembler
         ImGuiTabItemFlags asm_flags = (inspector_tab_request_ == 3) ? ImGuiTabItemFlags_SetSelected : 0;
@@ -839,7 +906,7 @@ void ArchaeologistAppUI::draw_inspector_panel() {
 
             if (ImGui::BeginCombo("Routine", current_disasm_label_.empty() ? "Select routine..." : current_disasm_label_.c_str())) {
                 for (const auto& fn : session_.model.functions) {
-                    if (fn.attributed_class_key != cls->key) continue;
+                    if (cls && fn.attributed_class_key != cls->key) continue;
                     const std::string lbl = "[" + format_function_behavior(fn.behavior) + "] " + session_.format_func_display(fn.rva);
                     if (ImGui::Selectable(lbl.c_str(), current_disasm_rva_ == fn.rva)) {
                         jump_to_function_asm(fn.rva, lbl);
@@ -851,7 +918,7 @@ void ArchaeologistAppUI::draw_inspector_panel() {
 
             if (disasm_lines_.empty() && current_disasm_rva_ == 0) {
                 for (const auto& fn : session_.model.functions) {
-                    if (fn.attributed_class_key == cls->key) {
+                    if (!cls || fn.attributed_class_key == cls->key) {
                         current_disasm_rva_ = fn.rva;
                         current_disasm_label_ = session_.format_func_display(fn.rva);
                         disasm_lines_ = DisasmAnalyzer::disassemble_function(pipeline_.pe_image(), session_, fn.rva, 160);
@@ -897,12 +964,266 @@ void ArchaeologistAppUI::draw_inspector_panel() {
             }
             if (mono_font_) ImGui::PopFont();
             ImGui::EndTabItem();
-        } else if (inspector_tab_request_ != 3) {
-            inspector_tab_request_ = -1;
+        }
+
+        // TAB 5: Security Surface & Driver Intelligence
+        ImGuiTabItemFlags sec_flags = (inspector_tab_request_ == 4) ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem("Security Surface", nullptr, sec_flags)) {
+            if (inspector_tab_request_ == 4) inspector_tab_request_ = -1;
+            draw_security_surface_tab();
+            ImGui::EndTabItem();
+        }
+
+        // TAB 6: Architecture-Aware Binary Evolution (Version A -> Version B Diff)
+        ImGuiTabItemFlags evo_flags = (inspector_tab_request_ == 5) ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem("Binary Evolution", nullptr, evo_flags)) {
+            if (inspector_tab_request_ == 5) inspector_tab_request_ = -1;
+            draw_binary_evolution_tab();
+            ImGui::EndTabItem();
         }
 
         ImGui::EndTabBar();
     }
+}
+
+void ArchaeologistAppUI::draw_security_surface_tab() {
+    const auto& sec = session_.model.security;
+    if (!sec.evaluated) {
+        ImGui::TextDisabled("No PE security surface evaluation available.");
+        return;
+    }
+
+    ImGui::BeginChild("##SecSurfaceScroll", ImVec2(0.0f, 0.0f), false);
+
+    // 1. Multi-Signal Binary Role & Driver Classification
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "1. Binary Role & Multi-Signal Evidence");
+    ImGui::Text("Classified Role: %s  (%d%% confidence)",
+                format_binary_role(sec.driver.role).c_str(),
+                static_cast<int>(sec.driver.role_confidence * 100.0 + 0.5));
+    for (const auto& ev : sec.driver.classification_evidence) {
+        ImGui::BulletText("%s", ev.c_str());
+    }
+    ImGui::TextDisabled("PE Header CheckSum: 0x%08X (Computed: 0x%08X)  |  Overlay: %llu bytes",
+                        sec.pe_checksum_header, sec.pe_checksum_computed,
+                        static_cast<unsigned long long>(sec.overlay_bytes));
+
+    // 2. PE Hardening & Mitigation Audit (Metadata Claim vs Structural Evidence vs Enforcement)
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "2. Hardening & Mitigation Audit (Metadata vs. Enforcement)");
+    if (ImGui::BeginTable("##MitTbl", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
+        ImGui::TableSetupColumn("Mitigation", ImGuiTableColumnFlags_WidthFixed, 175.0f);
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+        ImGui::TableSetupColumn("Structural Evidence (Hover for Runtime Enforcement Note)", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+
+        for (const auto& m : sec.mitigations) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(m.name.c_str());
+            ImGui::TableSetColumnIndex(1);
+            const ImVec4 col = m.is_warning ? ImVec4(0.95f, 0.58f, 0.25f, 1.0f) : ImVec4(0.42f, 0.90f, 0.62f, 1.0f);
+            ImGui::TextColored(col, "%s", m.status.c_str());
+            ImGui::TableSetColumnIndex(2);
+            ImGui::TextUnformatted(m.structural_evidence.c_str());
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+                ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "%s", m.name.c_str());
+                ImGui::Text("Header Claim: %s", m.metadata_claim.c_str());
+                ImGui::Text("Structural:   %s", m.structural_evidence.c_str());
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1.0f), "Runtime Enforcement Note:");
+                ImGui::TextUnformatted(m.enforcement_note.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        }
+        ImGui::EndTable();
+    }
+
+    // 3. Driver Surface, Device Objects & Decoded CTL_CODE IOCTL Dispatch
+    if (sec.driver.is_kernel_driver() || !sec.driver.dispatch_slots.empty() ||
+        !sec.driver.ioctls.empty() || !sec.driver.device_interfaces.empty()) {
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.32f, 1.0f), "3. Kernel Driver Attack Surface & IOCTL Dispatch");
+        ImGui::Text("Raw Entry: 0x%X  ->  Real DriverEntry: 0x%X  |  DriverUnload: 0x%X",
+                    sec.driver.raw_entry_rva, sec.driver.real_driver_entry_rva, sec.driver.driver_unload_rva);
+        if (sec.driver.real_driver_entry_rva != 0) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("DriverEntry ASM")) {
+                jump_to_function_asm(sec.driver.real_driver_entry_rva, "DriverEntry");
+            }
+        }
+        ImGui::BulletText("Access Control: %s", sec.driver.access_control_summary.c_str());
+
+        for (const auto& di : sec.driver.device_interfaces) {
+            ImGui::BulletText("[%s] %s (@ 0x%X)", di.kind.c_str(), di.path.c_str(), di.string_rva);
+        }
+
+        if (!sec.driver.ioctls.empty() &&
+            ImGui::BeginTable("##IoctlTbl", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupColumn("IOCTL Code", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+            ImGui::TableSetupColumn("Transfer Method", ImGuiTableColumnFlags_WidthFixed, 138.0f);
+            ImGui::TableSetupColumn("Access", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+            ImGui::TableSetupColumn("Assessment", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Go", ImGuiTableColumnFlags_WidthFixed, 42.0f);
+            ImGui::TableHeadersRow();
+
+            for (size_t i = 0; i < sec.driver.ioctls.size(); ++i) {
+                const auto& io = sec.driver.ioctls[i];
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::Text("0x%08X", io.ioctl_code);
+                ImGui::TableSetColumnIndex(1);
+                const bool high_risk = (io.transfer_method == "METHOD_NEITHER");
+                ImGui::TextColored(high_risk ? ImVec4(0.98f, 0.42f, 0.35f, 1.0f) : ImVec4(0.45f, 0.88f, 0.65f, 1.0f),
+                                   "%s", io.transfer_method.c_str());
+                ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(io.required_access.c_str());
+                ImGui::TableSetColumnIndex(3); ImGui::TextDisabled("%s", io.risk_note.c_str());
+                ImGui::TableSetColumnIndex(4);
+                ImGui::PushID(static_cast<int>(i + 5000));
+                if (io.handler_func_rva != 0 && ImGui::SmallButton("ASM")) {
+                    jump_to_function_asm(io.handler_func_rva, "IOCTL_Handler_" + format_rva_hex(io.ioctl_code));
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // 4. Section Permissions & Entropy
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "4. PE Section Permissions & Shannon Entropy");
+    if (ImGui::BeginTable("##SecEntTbl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("Section", ImGuiTableColumnFlags_WidthFixed, 90.0f);
+        ImGui::TableSetupColumn("RVA / Size", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+        ImGui::TableSetupColumn("Perm", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("Entropy (0..8 bits/B)", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableHeadersRow();
+        for (const auto& s : sec.sections) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(s.name.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::TextDisabled("0x%X (0x%X)", s.virtual_address, s.virtual_size);
+            ImGui::TableSetColumnIndex(2);
+            ImGui::TextColored(s.is_rwx ? ImVec4(0.98f, 0.38f, 0.35f, 1.0f) : ImVec4(0.75f, 0.82f, 0.90f, 1.0f),
+                               "%s", s.permissions.c_str());
+            ImGui::TableSetColumnIndex(3);
+            ImGui::Text("%.2f%s", s.shannon_entropy, s.is_high_entropy ? "  [High Entropy / Packed?]" : "");
+        }
+        ImGui::EndTable();
+    }
+
+    // 5. RVA-Cited Capability Findings
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f),
+                       "5. RVA-Cited Capability Intelligence (%zu findings)", sec.capabilities.size());
+    if (!sec.capabilities.empty() &&
+        ImGui::BeginTable("##CapTbl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
+        ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthFixed, 145.0f);
+        ImGui::TableSetupColumn("Capability", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Supporting RVA Evidence", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Go", ImGuiTableColumnFlags_WidthFixed, 42.0f);
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < sec.capabilities.size(); ++i) {
+            const auto& c = sec.capabilities[i];
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextColored(ImVec4(0.92f, 0.74f, 0.35f, 1.0f), "%s", c.category.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(c.capability.c_str());
+            ImGui::TableSetColumnIndex(2); ImGui::TextDisabled("%s", c.evidence.c_str());
+            ImGui::TableSetColumnIndex(3);
+            if (c.function_rva != 0) {
+                ImGui::PushID(static_cast<int>(i + 9000));
+                if (ImGui::SmallButton("ASM")) {
+                    jump_to_function_asm(c.function_rva, session_.format_func_display(c.function_rva));
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
+
+    ImGui::EndChild();
+}
+
+void ArchaeologistAppUI::draw_binary_evolution_tab() {
+    if (ImGui::Button("Select Updated Binary (Version B)...")) {
+        auto p = open_file_dialog(L"PE Binaries (*.dll;*.exe;*.sys)\0*.dll;*.exe;*.sys\0All Files (*.*)\0*.*\0",
+                                  L"Select Updated Binary (Version B)");
+        if (!p.empty()) compare_with_binary(p);
+    }
+    const auto sample_v2 = find_sample_v2_dll_path();
+    if (!sample_v2.empty()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Demo: Diff SampleGameEngine v1 -> v2")) {
+            compare_with_binary(sample_v2);
+        }
+    }
+
+    if (!has_evolution_report_) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Compare the loaded baseline binary against an updated release to inspect ABI drift,");
+        ImGui::TextDisabled("modified class layouts, changed VTables, function dependency shifts, and new capabilities.");
+        return;
+    }
+
+    const auto& rep = evolution_report_;
+    ImGui::Separator();
+    ImGui::BeginChild("##EvoScroll", ImVec2(0.0f, 0.0f), false);
+
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f),
+                       "Architecture Evolution: %s  ->  %s",
+                       rep.baseline_binary.c_str(), rep.updated_binary.c_str());
+    ImGui::BulletText("Classes: +%u Added  |  ~%u Modified  |  -%u Removed  |  %u Unchanged",
+                      rep.classes_added, rep.classes_modified, rep.classes_removed, rep.classes_unchanged);
+    ImGui::BulletText("ABI Compatibility: %u ABI-breaking class(es)  |  %u modified VTable(s)",
+                      rep.abi_breaking_classes, rep.vtables_modified);
+    ImGui::BulletText("Functions: +%u New  |  ~%u Modified  |  -%u Removed",
+                      rep.functions_added, rep.functions_modified, rep.functions_removed);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.32f, 1.0f), "1. Structural Class & ABI Layout Drift");
+    for (const auto& cd : rep.class_diffs) {
+        if (cd.kind == DiffChangeKind::Unchanged) continue;
+        const ImVec4 col = cd.kind == DiffChangeKind::Added ? ImVec4(0.42f, 0.90f, 0.62f, 1.0f)
+                         : cd.kind == DiffChangeKind::Removed ? ImVec4(0.95f, 0.42f, 0.38f, 1.0f)
+                         : (cd.is_abi_breaking ? ImVec4(0.98f, 0.58f, 0.25f, 1.0f) : ImVec4(0.55f, 0.82f, 1.0f, 1.0f));
+        const char* tag = cd.kind == DiffChangeKind::Added ? "[ADDED]"
+                        : cd.kind == DiffChangeKind::Removed ? "[REMOVED]"
+                        : (cd.is_abi_breaking ? "[ABI BREAK]" : "[MODIFIED]");
+        ImGui::TextColored(col, "%s %s  (sizeof 0x%X -> 0x%X | VTable %u -> %u slots)",
+                           tag, cd.class_name.c_str(), cd.old_sizeof, cd.new_sizeof,
+                           cd.old_vtable_slots, cd.new_vtable_slots);
+        for (const auto& br : cd.breaking_reasons) ImGui::BulletText("%s", br.c_str());
+        for (const auto& fd : cd.field_deltas)     ImGui::BulletText("%s", fd.summary.c_str());
+        for (const auto& rd : cd.relation_deltas)  ImGui::BulletText("%s", rd.c_str());
+        ImGui::Spacing();
+    }
+
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "2. Function Implementation & Dependency Deltas");
+    for (const auto& fd : rep.function_diffs) {
+        ImGui::TextColored(ImVec4(0.85f, 0.90f, 0.98f, 1.0f), "%s  (0x%X -> 0x%X)",
+                           fd.semantic_id.c_str(), fd.old_rva, fd.new_rva);
+        for (const auto& en : fd.evidence_notes) {
+            ImGui::BulletText("%s", en.c_str());
+        }
+    }
+
+    if (!rep.security_deltas.mitigation_changes.empty() ||
+        !rep.security_deltas.ioctl_changes.empty() ||
+        !rep.security_deltas.capability_changes.empty()) {
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.95f, 0.58f, 0.30f, 1.0f), "3. Security Surface Deltas");
+        for (const auto& m : rep.security_deltas.mitigation_changes) ImGui::BulletText("Mitigation: %s", m.c_str());
+        for (const auto& i : rep.security_deltas.ioctl_changes)      ImGui::BulletText("IOCTL: %s", i.c_str());
+        for (const auto& c : rep.security_deltas.capability_changes) ImGui::BulletText("%s", c.c_str());
+    }
+
+    ImGui::EndChild();
 }
 
 void ArchaeologistAppUI::draw_console_panel() {

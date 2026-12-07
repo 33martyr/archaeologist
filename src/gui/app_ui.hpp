@@ -1,5 +1,6 @@
 #pragma once
 
+#include "archaeologist/binary_evolution_differ.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
 #include "class_graph_canvas.hpp"
@@ -19,6 +20,7 @@ public:
     void handle_dropped_file(const std::filesystem::path& path);
 
     bool load_binary(const std::filesystem::path& binary_path);
+    bool compare_with_binary(const std::filesystem::path& updated_binary_path);
     bool attach_pdb(const std::filesystem::path& pdb_path, bool enrich = true);
     bool import_ida_json(const std::filesystem::path& json_path);
     bool export_to_directory(const std::filesystem::path& out_dir);
@@ -29,12 +31,15 @@ private:
     void draw_toolbar();
     void draw_browser_panel();
     void draw_inspector_panel();
+    void draw_security_surface_tab();
+    void draw_binary_evolution_tab();
     void draw_console_panel();
 
     std::filesystem::path open_file_dialog(const wchar_t* filter, const wchar_t* title);
     std::filesystem::path save_file_dialog(const wchar_t* filter, const wchar_t* default_ext, const wchar_t* title);
     std::filesystem::path pick_folder_dialog(const wchar_t* title);
     std::filesystem::path find_sample_dll_path() const;
+    std::filesystem::path find_sample_v2_dll_path() const;
 
     void jump_to_function_asm(uint32_t func_rva, const std::string& label);
 
@@ -59,6 +64,11 @@ private:
     uint32_t current_disasm_rva_ = 0;
     std::string current_disasm_label_;
     std::vector<DisasmLine> disasm_lines_;
+
+    bool has_evolution_report_ = false;
+    AnalysisPipeline diff_pipeline_;
+    AnalysisSession diff_session_;
+    BinaryEvolutionReport evolution_report_;
 };
 
 } // namespace archaeologist::gui

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "archaeologist/security_surface.hpp"
+
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -279,6 +281,7 @@ struct AnalysisModel {
     std::vector<DiscoveredString> strings;
     std::vector<DiscoveredGlobal> globals;
     std::vector<NotableConstant> constants;
+    SecuritySurfaceReport security;
 
     std::unordered_map<std::string, size_t> class_index_by_key;
     std::unordered_map<uint32_t, size_t> function_index_by_rva;

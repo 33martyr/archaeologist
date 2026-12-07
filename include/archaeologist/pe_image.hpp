@@ -49,6 +49,7 @@ public:
     uint32_t entry_point_rva() const { return entry_point_rva_; }
     const std::filesystem::path& file_path() const { return file_path_; }
     const std::string& pdb_path_hint() const { return pdb_path_hint_; }
+    const std::vector<uint8_t>& raw_bytes() const { return bytes_; }
 
     const std::vector<SectionInfo>& sections() const { return sections_; }
     const std::vector<ExportEntry>& exports() const { return exports_; }
