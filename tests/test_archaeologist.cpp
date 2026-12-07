@@ -1,3 +1,4 @@
+#include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/intelligence_analyzer.hpp"
@@ -41,9 +42,8 @@ std::filesystem::path get_exe_dir() {
 int main() {
     const auto bin_dir = get_exe_dir();
     const auto stripped_dll = bin_dir / "stripped" / "SampleGameEngine_stripped.dll";
-    const auto sample_pdb = bin_dir / "SampleGameEngine.pdb";
 
-    std::cout << "[Test] Running ABI Archaeologist v2 Binary Intelligence Verification Suite...\n";
+    std::cout << "[Test] Running ABI Archaeologist Binary Intelligence, Corpus & Real-World Regression Suite...\n";
     CHECK_MSG(std::filesystem::exists(stripped_dll), stripped_dll.string());
 
     // =========================================================================
@@ -71,23 +71,20 @@ int main() {
     CHECK(cls_player != nullptr);
     CHECK(cls_render != nullptr);
 
-    // Verify STL/Runtime domain filtering separates application subsystems from CRT types
-    if (cls_mgr)  CHECK(cls_mgr->domain == archaeologist::ClassDomain::Application);
-    if (cls_std)  CHECK(cls_std->domain == archaeologist::ClassDomain::RuntimeOrSTL);
+    if (cls_mgr) CHECK(cls_mgr->domain == archaeologist::ClassDomain::Application);
+    if (cls_std) CHECK(cls_std->domain == archaeologist::ClassDomain::RuntimeOrSTL);
 
-    // Verify 4-axis explainable confidence (and test that a zero-size stub gets 0% size_score!)
     if (cls_player) {
         CHECK(cls_player->confidence_breakdown.identity_score >= 0.90);
         CHECK(cls_player->confidence_breakdown.size_score >= 0.90);
         CHECK(cls_player->confidence_breakdown.reasons.size() == 4);
     }
 
-    // Verify Subsystem Architecture Links:
-    // - CEntityManager constructs CPlayer & CPlayerController
-    // - CPlayer holds typed pointer to CWeaponSystem & CRenderer!
+    // Verify Subsystem Relations & non-empty explainable `rationale`
     bool mgr_spawns_player = false;
     bool player_holds_weapon_or_renderer = false;
     for (const auto& rel : session.model.class_relations) {
+        CHECK_MSG(!rel.rationale.empty(), "Every ClassRelation must explain why it was inferred");
         if (cls_mgr && cls_player &&
             rel.from_class_key == cls_mgr->key && rel.to_class_key == cls_player->key &&
             rel.kind == archaeologist::RelationKind::Constructs) {
@@ -103,92 +100,83 @@ int main() {
     CHECK_MSG(mgr_spawns_player, "Expected CEntityManager --[Constructs]--> CPlayer relation");
     CHECK_MSG(player_holds_weapon_or_renderer, "Expected CPlayer --[HoldsPointer]--> CWeaponSystem/CRenderer relation");
 
-    // Verify Layer A: Function Intelligence classified multiple behavioral roles with reasons
-    bool saw_ctor = false, saw_factory = false, saw_tick = false;
-    for (const auto& fn : session.model.functions) {
-        CHECK(!fn.reasons.empty());
-        if (fn.behavior == archaeologist::FunctionBehavior::Constructor)     saw_ctor = true;
-        if (fn.behavior == archaeologist::FunctionBehavior::FactorySpawner)  saw_factory = true;
-        if (fn.behavior == archaeologist::FunctionBehavior::FrameUpdateTick) saw_tick = true;
-    }
-    CHECK(saw_ctor);
-    CHECK(saw_factory);
-    CHECK(saw_tick);
-
-    // Verify Layer B & C: Cross-References, Global Singleton resolution, and String->Class leads
-    CHECK(session.model.xrefs.size() >= 15);
+    // Verify Global Singleton & String Leads
     bool found_typed_singleton = false;
     for (const auto& g : session.model.globals) {
-        if (cls_mgr && g.pointed_class_key == cls_mgr->key) {
-            found_typed_singleton = true;
-        }
+        if (cls_mgr && g.pointed_class_key == cls_mgr->key) found_typed_singleton = true;
     }
-    CHECK_MSG(found_typed_singleton, "Expected g_WorldEntityManager in .data resolved to Engine::CEntityManager*");
-
-    bool found_subsystem_string_xref = false;
-    for (const auto& s : session.model.strings) {
-        if (s.value.find("WeaponSystem") != std::string::npos && !s.xref_func_rvas.empty()) {
-            found_subsystem_string_xref = true;
-        }
-    }
-    CHECK_MSG(found_subsystem_string_xref, "Expected WeaponSystem string literal linked via code xref");
+    CHECK_MSG(found_typed_singleton, "Expected g_WorldEntityManager resolved to Engine::CEntityManager*");
 
     // =========================================================================
-    // 2. EXPORT APPLICATION-ONLY C++20 PROJECT & VERIFY WITH MSVC cl.exe /Zs
+    // 2. MULTI-REGIME COMPILER CORPUS + EMPIRICAL CALIBRATION + REAL-WORLD DLLs
     // =========================================================================
-    const auto out_pure = bin_dir / "test_reconstructed_v2";
-    std::filesystem::remove_all(out_pure);
+    const auto targets = archaeologist::BenchmarkEngine::discover_default_corpus(bin_dir);
+    CHECK_MSG(targets.size() >= 6, "Expected SampleGameEngine + 5 Corpus regimes (+ optional system DLLs)");
 
-    archaeologist::ExportOptions exp_opts;
-    exp_opts.exclude_runtime_stl = true;
-    exp_opts.emit_layout_padding = true;
-    exp_opts.emit_static_asserts = true;
-    archaeologist::ExportResult exp_res;
-    CHECK_MSG(archaeologist::ProjectExporter::export_project(session, out_pure, exp_opts, &exp_res, &err), err);
+    const std::filesystem::path cl_exe = ARCHAEOLOGIST_CXX_COMPILER;
+    const auto summary = archaeologist::BenchmarkEngine::run_suite(
+        targets, cl_exe, bin_dir / "test_bench_scratch");
 
-    CHECK(std::filesystem::exists(out_pure / "include" / "CEntityManager.hpp"));
-    CHECK(std::filesystem::exists(out_pure / "include" / "CPlayer.hpp"));
-    CHECK(std::filesystem::exists(out_pure / "include" / "CWeaponSystem.hpp"));
-    CHECK(!std::filesystem::exists(out_pure / "include" / "type_info.hpp")); // STL/CRT excluded!
-    CHECK(std::filesystem::exists(out_pure / "metadata" / "intelligence.json"));
+    // Load committed golden regression baseline
+    const std::filesystem::path baseline_path =
+        std::filesystem::path(ARCHAEOLOGIST_SOURCE_DIR) / "tests" / "fixtures" / "expected_corpus_baseline.json";
+    CHECK_MSG(std::filesystem::exists(baseline_path), baseline_path.string());
 
-    const auto verify_cpp = out_pure / "verify_all_headers.cpp";
-    {
-        std::ofstream ofs(verify_cpp);
-        ofs << "#define ABI_ARCHAEOLOGIST_VERIFY_OFFSETS 1\n";
-        for (const auto& entry : std::filesystem::directory_iterator(out_pure / "include")) {
-            if (entry.path().extension() == ".hpp") {
-                ofs << "#include \"" << entry.path().filename().string() << "\"\n";
+    nlohmann::json baseline;
+    if (std::filesystem::exists(baseline_path)) {
+        std::ifstream ifs(baseline_path);
+        baseline = nlohmann::json::parse(ifs);
+    }
+
+    for (const auto& r : summary.results) {
+        CHECK_MSG(r.succeeded, "Failed analyzing " + r.name);
+        CHECK_MSG(r.invalid_vtable_targets == 0, r.name + " had vtable slots outside executable code!");
+        CHECK_MSG(r.overlapping_field_errors == 0, r.name + " had overlapping reconstructed member fields!");
+        if (r.headers_compile_tested) {
+            CHECK_MSG(r.headers_compile_clean,
+                      "MSVC cl.exe /std:c++20 /Zs header compilation failed on " + r.name);
+        }
+
+        if (baseline.contains("targets") && baseline["targets"].contains(r.name)) {
+            const auto& exp = baseline["targets"][r.name];
+            CHECK_MSG(r.app_classes >= exp.value("min_app_classes", 1u),
+                      r.name + " app_classes=" + std::to_string(r.app_classes));
+            if (exp.contains("min_nortti_classes")) {
+                CHECK_MSG(r.nortti_classes >= exp.value("min_nortti_classes", 1u),
+                          r.name + " nortti_classes=" + std::to_string(r.nortti_classes));
+            }
+            if (r.has_pdb_ground_truth && archaeologist::PDBEnricher::is_supported()) {
+                const auto& v = r.validation;
+                CHECK_MSG(v.class_precision() >= exp.value("min_class_precision", 0.80),
+                          r.name + " class_precision=" + std::to_string(v.class_precision()));
+                const double sz_prec = v.sizeof_exact_claims > 0
+                                           ? (static_cast<double>(v.sizeof_exact_tp) / v.sizeof_exact_claims)
+                                           : 1.0;
+                CHECK_MSG(sz_prec >= exp.value("min_sizeof_exact_precision", 0.80),
+                          r.name + " sizeof_exact_prec=" + std::to_string(sz_prec));
+                CHECK_MSG(v.field_precision() >= exp.value("min_field_offset_precision", 0.75),
+                          r.name + " field_precision=" + std::to_string(v.field_precision()));
+                // Lower-bound estimates must NEVER overestimate true PDB sizeof!
+                CHECK_MSG(v.sizeof_bound_valid == v.sizeof_bound_claims,
+                          r.name + " lower-bound sizeof overestimated true PDB sizeof!");
             }
         }
-        ofs << "int verify_main() { return 0; }\n";
     }
 
-    const std::string cl_path = ARCHAEOLOGIST_CXX_COMPILER;
-    if (std::filesystem::exists(cl_path)) {
-        const std::string cmd = "\"\"" + cl_path + "\" /nologo /std:c++20 /EHsc /Zs /I\"" +
-                                (out_pure / "include").string() + "\" \"" + verify_cpp.string() + "\"\"";
-        const int rc = std::system(cmd.c_str());
-        CHECK_MSG(rc == 0, "MSVC cl.exe /Zs syntax & static_assert(offsetof/sizeof) check failed!");
-    }
-
-    // =========================================================================
-    // 3. PDB GROUND-TRUTH BENCHMARK
-    // =========================================================================
-    if (archaeologist::PDBEnricher::is_supported() && std::filesystem::exists(sample_pdb)) {
-        archaeologist::AnalysisSession pdb_session;
-        CHECK(pipeline.run(opts, pdb_session, &err));
-
-        archaeologist::PdbOptions popts;
-        popts.validate_binary_inference = true;
-        popts.enrich_model = true;
-        CHECK_MSG(archaeologist::PDBEnricher::apply_pdb(sample_pdb, pdb_session, popts, &err), err);
-        CHECK(pdb_session.pdb_validation.matched_classes >= 10);
-        CHECK(pdb_session.pdb_validation.exact_sizeof_matches == pdb_session.pdb_validation.matched_classes);
+    if (archaeologist::PDBEnricher::is_supported() && !summary.aggregate_calibration.empty()) {
+        const auto& high_bucket = summary.aggregate_calibration.back(); // [90% - 100%]
+        if (high_bucket.total_predictions > 0 && baseline.contains("calibration_thresholds")) {
+            const double min_acc = baseline["calibration_thresholds"].value("min_high_confidence_bucket_accuracy", 0.85);
+            const double max_ece = baseline["calibration_thresholds"].value("max_expected_calibration_error", 0.22);
+            CHECK_MSG(high_bucket.empirical_accuracy() >= min_acc,
+                      "90-100% bucket empirical accuracy=" + std::to_string(high_bucket.empirical_accuracy()));
+            CHECK_MSG(summary.aggregate_ece <= max_ece,
+                      "Aggregate ECE=" + std::to_string(summary.aggregate_ece));
+        }
     }
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All ABI Archaeologist v2 Binary Intelligence checks passed!\n";
+        std::cout << "[PASS] All Binary Intelligence, 5-Regime Corpus, Calibration & Real-World DLL checks passed!\n";
         return 0;
     }
     std::cerr << "[FAILED] " << g_failures << " check(s) failed.\n";

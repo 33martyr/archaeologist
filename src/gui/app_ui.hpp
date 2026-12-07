@@ -22,6 +22,7 @@ public:
     bool attach_pdb(const std::filesystem::path& pdb_path, bool enrich = true);
     bool import_ida_json(const std::filesystem::path& json_path);
     bool export_to_directory(const std::filesystem::path& out_dir);
+    void apply_demo_stage(int stage);
 
 private:
     void build_default_dock_layout(ImGuiID dockspace_id);

@@ -118,6 +118,7 @@ add_library(archaeologist_core STATIC
     src/core/pdb_enricher.cpp
     src/core/ida_importer.cpp
     src/core/project_exporter.cpp
+    src/core/benchmark_engine.cpp
     src/core/pipeline.cpp
 )
 target_include_directories(archaeologist_core PUBLIC
@@ -157,6 +158,9 @@ add_executable(archaeologist-cli
     src/cli/main_cli.cpp
 )
 target_link_libraries(archaeologist-cli PRIVATE archaeologist_core)
+target_compile_definitions(archaeologist-cli PRIVATE
+    ARCHAEOLOGIST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+)
 
 # 7. Standalone Desktop GUI Application (Win32 + DirectX 11 + Dear ImGui Docking)
 add_executable(ABIArchaeologist WIN32
@@ -164,11 +168,12 @@ add_executable(ABIArchaeologist WIN32
     src/gui/app_ui.cpp
     src/gui/class_graph_canvas.cpp
 )
-target_link_libraries(ABIArchaeologist PRIVATE
+    target_link_libraries(ABIArchaeologist PRIVATE
     archaeologist_core
     imgui_dx11
     comdlg32
     shell32
+    windowscodecs
 )
 
 # 8. Sample Polymorphic C++20 Target Binary (for immediate testing & live GUI demo)
@@ -189,14 +194,50 @@ add_custom_command(TARGET SampleGameEngine POST_BUILD
     COMMENT "Staging stripped sample binary for pure-binary reconstruction testing"
 )
 
+# 8B. Multi-Regime Compiler Benchmark Corpus (5 optimization / RTTI / LTCG regimes)
+set(CORPUS_TARGETS "")
+if(MSVC)
+    function(add_corpus_dll TARGET_NAME COMPILE_FLAGS LINK_FLAGS)
+        add_library(${TARGET_NAME} SHARED samples/corpus/corpus_hierarchy.cpp)
+        set_target_properties(${TARGET_NAME} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/corpus"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/corpus"
+            PDB_OUTPUT_DIRECTORY     "${CMAKE_BINARY_DIR}/bin/corpus"
+        )
+        foreach(OC DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+            set_target_properties(${TARGET_NAME} PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY_${OC} "${CMAKE_BINARY_DIR}/bin/corpus"
+                LIBRARY_OUTPUT_DIRECTORY_${OC} "${CMAKE_BINARY_DIR}/lib/corpus"
+                PDB_OUTPUT_DIRECTORY_${OC}     "${CMAKE_BINARY_DIR}/bin/corpus"
+            )
+        endforeach()
+        target_compile_options(${TARGET_NAME} PRIVATE ${COMPILE_FLAGS})
+        target_link_options(${TARGET_NAME} PRIVATE ${LINK_FLAGS})
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/corpus/stripped"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${TARGET_NAME}>"
+                "${CMAKE_BINARY_DIR}/bin/corpus/stripped/${TARGET_NAME}.dll"
+        )
+    endfunction()
+
+    add_corpus_dll(Corpus_Od_Debug   "/Od;/Ob0;/GR;/Zi"      "/DEBUG;/INCREMENTAL")
+    add_corpus_dll(Corpus_O1_Size    "/O1;/Os;/Ob1;/GR;/Zi"  "/DEBUG;/INCREMENTAL:NO;/OPT:REF;/OPT:ICF")
+    add_corpus_dll(Corpus_O2_Inlined "/O2;/Ob2;/GR;/Zi"      "/DEBUG;/INCREMENTAL:NO;/OPT:REF;/OPT:ICF")
+    add_corpus_dll(Corpus_LTCG       "/O2;/Ob2;/GL;/GR;/Zi"  "/DEBUG;/INCREMENTAL:NO;/LTCG;/OPT:REF;/OPT:ICF")
+    add_corpus_dll(Corpus_NoRTTI     "/O2;/Ob2;/GR-;/Zi"     "/DEBUG;/INCREMENTAL:NO;/OPT:REF;/OPT:ICF")
+    set(CORPUS_TARGETS Corpus_Od_Debug Corpus_O1_Size Corpus_O2_Inlined Corpus_LTCG Corpus_NoRTTI)
+endif()
+
 # 9. Automated End-to-End Test Suite
 enable_testing()
 add_executable(archaeologist-tests
     tests/test_archaeologist.cpp
 )
 target_link_libraries(archaeologist-tests PRIVATE archaeologist_core)
-add_dependencies(archaeologist-tests SampleGameEngine archaeologist-cli)
+add_dependencies(archaeologist-tests SampleGameEngine ${CORPUS_TARGETS} archaeologist-cli)
 target_compile_definitions(archaeologist-tests PRIVATE
     ARCHAEOLOGIST_CXX_COMPILER="${CMAKE_CXX_COMPILER}"
+    ARCHAEOLOGIST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 add_test(NAME archaeologist_e2e_suite COMMAND archaeologist-tests)

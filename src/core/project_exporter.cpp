@@ -404,8 +404,6 @@ std::string ProjectExporter::generate_header_for_class(
     }
     if (!ns_parts.empty()) out << "\n";
 
-    out << (cls.is_struct ? "struct " : "class ") << cls_name;
-
     // Inheritance list
     std::vector<const BaseClassRef*> direct_bases;
     for (const auto& b : cls.base_classes) {
@@ -413,6 +411,29 @@ std::string ProjectExporter::generate_header_for_class(
             direct_bases.push_back(&b);
         }
     }
+
+    // Detect `#pragma pack(1/2/4)` or unaligned 8-byte fields in real-world binaries (e.g. msdia140.dll / dbghelp.dll)
+    bool needs_pragma_pack = false;
+    if (!cls.has_virtual_inheritance) {
+        const uint32_t ptr_align = session.model.binary.pointer_size;
+        for (const auto& rf : resolved_fields) {
+            const uint32_t natural_align = std::min<uint32_t>(rf.mf->size, ptr_align);
+            if (natural_align > 1 && (rf.mf->offset % natural_align) != 0) {
+                needs_pragma_pack = true;
+                break;
+            }
+        }
+        if (direct_bases.empty() && eff_size > 0 &&
+            (!cls.vtable_indices.empty() || !resolved_fields.empty()) && (eff_size % ptr_align) != 0) {
+            needs_pragma_pack = true;
+        }
+    }
+
+    if (needs_pragma_pack) {
+        out << "#pragma pack(push, 1)\n";
+    }
+
+    out << (cls.is_struct ? "struct " : "class ") << cls_name;
     if (!direct_bases.empty()) {
         out << " : ";
         for (size_t i = 0; i < direct_bases.size(); ++i) {
@@ -508,6 +529,9 @@ std::string ProjectExporter::generate_header_for_class(
     }
 
     out << "};\n";
+    if (needs_pragma_pack) {
+        out << "#pragma pack(pop)\n";
+    }
 
     if (opts.emit_static_asserts && !cls.has_virtual_inheritance && !cls.has_multiple_inheritance && !resolved_fields.empty()) {
         out << "\n#ifdef ABI_ARCHAEOLOGIST_VERIFY_OFFSETS\n";

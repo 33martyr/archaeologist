@@ -38,13 +38,13 @@ std::string format_function_behavior(FunctionBehavior b) {
         case FunctionBehavior::DeletingDestructor: return "Deleting Dtor";
         case FunctionBehavior::FactorySpawner:     return "Factory / Spawner";
         case FunctionBehavior::MemoryAllocator:    return "Allocator / Free";
-        case FunctionBehavior::Initializer:        return "Subsystem Init";
-        case FunctionBehavior::SerializerOrHasher: return "Serializer / Hash";
-        case FunctionBehavior::FrameUpdateTick:    return "Update / Sim Tick";
+        case FunctionBehavior::Initializer:        return "Bulk State Writer";
+        case FunctionBehavior::SerializerOrHasher: return "Bitwise Mix / Hash";
+        case FunctionBehavior::FrameUpdateTick:    return "FP State Mutator";
         case FunctionBehavior::Accessor:           return "Field Accessor";
-        case FunctionBehavior::DispatcherManager:  return "Manager / Dispatch";
+        case FunctionBehavior::DispatcherManager:  return "Virtual Dispatch / Loop";
         case FunctionBehavior::ImportThunk:        return "Import Thunk";
-        default:                                   return "General Routine";
+        default:                                   return "Unknown";
     }
 }
 
@@ -125,7 +125,7 @@ void AnalysisModel::rebuild_indices() {
         for (size_t vt_idx : classes[i].vtable_indices) {
             if (vt_idx < vtables.size()) {
                 for (const auto& m : vtables[vt_idx].methods) {
-                    if (!m.is_inherited_unmodified && m.target_rva != 0) {
+                    if (!m.is_inherited_unmodified && !m.is_icf_shared && m.target_rva != 0) {
                         method_owner_by_rva[m.target_rva] = classes[i].key;
                     }
                 }
@@ -207,6 +207,19 @@ void UserOverlay::clear() {
     classes.clear();
     fields.clear();
     methods.clear();
+}
+
+double PdbValidationReport::expected_calibration_error() const {
+    uint32_t total = 0;
+    for (const auto& b : calibration_buckets) total += b.total_predictions;
+    if (total == 0) return 0.0;
+    double weighted_err = 0.0;
+    for (const auto& b : calibration_buckets) {
+        if (b.total_predictions == 0) continue;
+        const double diff = std::abs(b.mean_predicted() - b.empirical_accuracy());
+        weighted_err += diff * (static_cast<double>(b.total_predictions) / static_cast<double>(total));
+    }
+    return weighted_err;
 }
 
 void AnalysisSession::log(const std::string& msg) {
