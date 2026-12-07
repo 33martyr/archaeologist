@@ -18,4 +18,6 @@ attrib -R "%~dp0build\_deps\*" /S /D >nul 2>&1
 
 if "%1"=="--test" (
     ctest --test-dir "%~dp0build" --output-on-failure
+    if errorlevel 1 exit /b 1
 )
+exit /b 0

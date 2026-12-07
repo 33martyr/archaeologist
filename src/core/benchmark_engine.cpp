@@ -4,6 +4,7 @@
 #include "archaeologist/project_exporter.hpp"
 
 #include <nlohmann/json.hpp>
+#include <windows.h>
 
 #include <chrono>
 #include <cmath>
@@ -66,6 +67,41 @@ CorpusBenchmarkSummary BenchmarkEngine::run_suite(
     };
 
     const bool can_compile_check = !compiler_cl_exe.empty() && std::filesystem::exists(compiler_cl_exe) && !scratch_dir.empty();
+    std::wstring extra_sys_inc_flags_w;
+    if (can_compile_check) {
+        std::filesystem::path cl_norm = compiler_cl_exe;
+        cl_norm.make_preferred();
+        const auto cl_dir = cl_norm.parent_path().wstring();
+        wchar_t cur_path[32767]{};
+        if (GetEnvironmentVariableW(L"PATH", cur_path, 32767) > 0) {
+            const std::wstring new_path = cl_dir + L";" + cur_path;
+            SetEnvironmentVariableW(L"PATH", new_path.c_str());
+        }
+        const auto msvc_inc = cl_norm.parent_path().parent_path().parent_path().parent_path() / "include";
+        if (std::filesystem::exists(msvc_inc)) {
+            extra_sys_inc_flags_w += L" /I\"" + msvc_inc.wstring() + L"\"";
+        }
+        const std::filesystem::path kits_inc = "C:\\Program Files (x86)\\Windows Kits\\10\\Include";
+        if (std::filesystem::exists(kits_inc)) {
+            std::filesystem::path best_ver_dir;
+            for (const auto& entry : std::filesystem::directory_iterator(kits_inc)) {
+                if (entry.is_directory() && std::filesystem::exists(entry.path() / "ucrt" / "corecrt.h")) {
+                    if (best_ver_dir.empty() || entry.path().filename().string() > best_ver_dir.filename().string()) {
+                        best_ver_dir = entry.path();
+                    }
+                }
+            }
+            if (!best_ver_dir.empty()) {
+                for (const char* sub : {"ucrt", "shared", "um"}) {
+                    if (std::filesystem::exists(best_ver_dir / sub)) {
+                        auto p = best_ver_dir / sub;
+                        p.make_preferred();
+                        extra_sys_inc_flags_w += L" /I\"" + p.wstring() + L"\"";
+                    }
+                }
+            }
+        }
+    }
 
     for (const auto& spec : targets) {
         SingleBenchmarkResult res;
@@ -134,15 +170,47 @@ CorpusBenchmarkSummary BenchmarkEngine::run_suite(
                     for (const auto& entry : std::filesystem::directory_iterator(target_out / "include")) {
                         if (entry.path().extension() == ".hpp") {
                             ofs << "#include \"" << entry.path().filename().string() << "\"\n";
-                            if (++included >= 120) break; // Cap TU size for 500+ class system DLLs so compile check stays <1s
+                            if (++included >= 500) break;
                         }
                     }
                     ofs << "int bench_tu_entry() { return 0; }\n";
                 }
-                const std::string cmd = "\"\"" + compiler_cl_exe.string() + "\" /nologo /std:c++20 /EHsc /Zs /I\"" +
-                                        (target_out / "include").string() + "\" \"" + verify_tu.string() + "\" >nul 2>&1\"";
+                std::filesystem::path cl_norm = compiler_cl_exe;
+                cl_norm.make_preferred();
+                auto inc_norm = target_out / "include";
+                inc_norm.make_preferred();
+                auto tu_norm = verify_tu;
+                tu_norm.make_preferred();
+
+                std::wstring cmd_w = L"\"" + cl_norm.wstring() + L"\" /nologo /std:c++20 /EHsc /Zs" +
+                                     extra_sys_inc_flags_w + L" /I\"" + inc_norm.wstring() +
+                                     L"\" \"" + tu_norm.wstring() + L"\"";
+
+                SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+                const auto log_file = target_out / "cl_verify.log";
+                HANDLE nul_h = CreateFileW(log_file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                           &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                STARTUPINFOW si{};
+                si.cb = sizeof(si);
+                if (nul_h != INVALID_HANDLE_VALUE) {
+                    si.dwFlags = STARTF_USESTDHANDLES;
+                    si.hStdOutput = nul_h;
+                    si.hStdError = nul_h;
+                    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+                }
+                PROCESS_INFORMATION pi{};
+                DWORD exit_code = 1;
+                if (CreateProcessW(cl_norm.c_str(), cmd_w.data(), nullptr, nullptr, TRUE,
+                                   CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                    WaitForSingleObject(pi.hProcess, 30000);
+                    GetExitCodeProcess(pi.hProcess, &exit_code);
+                    CloseHandle(pi.hProcess);
+                    CloseHandle(pi.hThread);
+                }
+                if (nul_h != INVALID_HANDLE_VALUE) CloseHandle(nul_h);
+
                 res.headers_compile_tested = true;
-                res.headers_compile_clean = (std::system(cmd.c_str()) == 0);
+                res.headers_compile_clean = (exit_code == 0);
             }
         }
 

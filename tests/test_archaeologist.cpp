@@ -17,9 +17,12 @@
 
 namespace {
 
+int g_checks = 0;
 int g_failures = 0;
+int g_skips = 0;
 
 void check_cond(bool cond, const char* expr, int line, const std::string& detail = {}) {
+    ++g_checks;
     if (!cond) {
         std::cerr << "[FAIL] Line " << line << ": " << expr;
         if (!detail.empty()) std::cerr << " (" << detail << ")";
@@ -28,8 +31,23 @@ void check_cond(bool cond, const char* expr, int line, const std::string& detail
     }
 }
 
+bool require_prerequisite(bool available, const std::string& reason, bool allow_skips, int line) {
+    ++g_checks;
+    if (available) return true;
+    ++g_skips;
+    if (allow_skips) {
+        std::cout << "[SKIP] Line " << line << ": " << reason << " (--allow-skips active)\n";
+    } else {
+        std::cerr << "[FAIL] Line " << line << ": Mandatory validation prerequisite unavailable: " << reason
+                  << " (pass --allow-skips to downgrade to warning)\n";
+        ++g_failures;
+    }
+    return false;
+}
+
 #define CHECK(expr) check_cond((expr), #expr, __LINE__)
 #define CHECK_MSG(expr, msg) check_cond((expr), #expr, __LINE__, (msg))
+#define REQUIRE_PREREQ(cond, reason, allow_skips) require_prerequisite((cond), (reason), (allow_skips), __LINE__)
 
 std::filesystem::path get_exe_dir() {
     wchar_t buf[MAX_PATH]{};
@@ -39,7 +57,12 @@ std::filesystem::path get_exe_dir() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    bool allow_skips = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--allow-skips") allow_skips = true;
+    }
+
     const auto bin_dir = get_exe_dir();
     const auto stripped_dll = bin_dir / "stripped" / "SampleGameEngine_stripped.dll";
 
@@ -70,6 +93,7 @@ int main() {
     CHECK(cls_weapon != nullptr);
     CHECK(cls_player != nullptr);
     CHECK(cls_render != nullptr);
+    CHECK(cls_std != nullptr);
 
     if (cls_mgr) CHECK(cls_mgr->domain == archaeologist::ClassDomain::Application);
     if (cls_std) CHECK(cls_std->domain == archaeologist::ClassDomain::RuntimeOrSTL);
@@ -114,6 +138,15 @@ int main() {
     CHECK_MSG(targets.size() >= 6, "Expected SampleGameEngine + 5 Corpus regimes (+ optional system DLLs)");
 
     const std::filesystem::path cl_exe = ARCHAEOLOGIST_CXX_COMPILER;
+    const bool has_compiler = REQUIRE_PREREQ(
+        !cl_exe.empty() && std::filesystem::exists(cl_exe),
+        "MSVC cl.exe compiler not found at '" + cl_exe.string() + "' for generated C++20 header verification",
+        allow_skips);
+    const bool has_dia = REQUIRE_PREREQ(
+        archaeologist::PDBEnricher::is_supported(),
+        "Microsoft DIA SDK (msdia140.dll) unavailable for ground-truth PDB calibration",
+        allow_skips);
+
     const auto summary = archaeologist::BenchmarkEngine::run_suite(
         targets, cl_exe, bin_dir / "test_bench_scratch");
 
@@ -127,17 +160,24 @@ int main() {
         std::ifstream ifs(baseline_path);
         baseline = nlohmann::json::parse(ifs);
     }
+    CHECK_MSG(baseline.contains("targets") && baseline.contains("calibration_thresholds"),
+              "Malformed expected_corpus_baseline.json");
 
+    size_t baseline_targets_verified = 0;
     for (const auto& r : summary.results) {
         CHECK_MSG(r.succeeded, "Failed analyzing " + r.name);
         CHECK_MSG(r.invalid_vtable_targets == 0, r.name + " had vtable slots outside executable code!");
         CHECK_MSG(r.overlapping_field_errors == 0, r.name + " had overlapping reconstructed member fields!");
-        if (r.headers_compile_tested) {
+
+        if (has_compiler) {
+            CHECK_MSG(r.headers_compile_tested,
+                      "Header compilation verification was unexpectedly skipped on " + r.name);
             CHECK_MSG(r.headers_compile_clean,
                       "MSVC cl.exe /std:c++20 /Zs header compilation failed on " + r.name);
         }
 
         if (baseline.contains("targets") && baseline["targets"].contains(r.name)) {
+            ++baseline_targets_verified;
             const auto& exp = baseline["targets"][r.name];
             CHECK_MSG(r.app_classes >= exp.value("min_app_classes", 1u),
                       r.name + " app_classes=" + std::to_string(r.app_classes));
@@ -145,8 +185,10 @@ int main() {
                 CHECK_MSG(r.nortti_classes >= exp.value("min_nortti_classes", 1u),
                           r.name + " nortti_classes=" + std::to_string(r.nortti_classes));
             }
-            if (r.has_pdb_ground_truth && archaeologist::PDBEnricher::is_supported()) {
+            CHECK_MSG(r.has_pdb_ground_truth, "Missing expected PDB file on disk for corpus target " + r.name);
+            if (has_dia && r.has_pdb_ground_truth) {
                 const auto& v = r.validation;
+                CHECK_MSG(v.evaluated, "DIA PDB ground-truth evaluator did not execute for " + r.name);
                 CHECK_MSG(v.class_precision() >= exp.value("min_class_precision", 0.80),
                           r.name + " class_precision=" + std::to_string(v.class_precision()));
                 const double sz_prec = v.sizeof_exact_claims > 0
@@ -162,12 +204,16 @@ int main() {
             }
         }
     }
+    CHECK_MSG(baseline_targets_verified == 6,
+              "Expected all 6 controlled baseline targets to execute; ran " + std::to_string(baseline_targets_verified));
 
-    if (archaeologist::PDBEnricher::is_supported() && !summary.aggregate_calibration.empty()) {
-        const auto& high_bucket = summary.aggregate_calibration.back(); // [90% - 100%]
-        if (high_bucket.total_predictions > 0 && baseline.contains("calibration_thresholds")) {
-            const double min_acc = baseline["calibration_thresholds"].value("min_high_confidence_bucket_accuracy", 0.85);
-            const double max_ece = baseline["calibration_thresholds"].value("max_expected_calibration_error", 0.22);
+    if (has_dia) {
+        CHECK_MSG(!summary.aggregate_calibration.empty(), "Aggregate calibration buckets were empty");
+        if (!summary.aggregate_calibration.empty() && baseline.contains("calibration_thresholds")) {
+            const auto& high_bucket = summary.aggregate_calibration.back(); // [90% - 100%]
+            CHECK_MSG(high_bucket.total_predictions > 0, "Expected >0 predictions in 90-100% calibration bucket");
+            const double min_acc = baseline["calibration_thresholds"].value("min_high_confidence_bucket_accuracy", 0.90);
+            const double max_ece = baseline["calibration_thresholds"].value("max_expected_calibration_error", 0.12);
             CHECK_MSG(high_bucket.empirical_accuracy() >= min_acc,
                       "90-100% bucket empirical accuracy=" + std::to_string(high_bucket.empirical_accuracy()));
             CHECK_MSG(summary.aggregate_ece <= max_ece,
@@ -176,9 +222,11 @@ int main() {
     }
 
     if (g_failures == 0) {
-        std::cout << "[PASS] All Binary Intelligence, 5-Regime Corpus, Calibration & Real-World DLL checks passed!\n";
+        std::cout << "[PASS] Executed " << g_checks << " assertions across " << summary.results.size()
+                  << " targets (" << g_skips << " skipped).\n";
         return 0;
     }
-    std::cerr << "[FAILED] " << g_failures << " check(s) failed.\n";
+    std::cerr << "[FAILED] " << g_failures << " of " << g_checks << " check(s) failed ("
+              << g_skips << " skipped).\n";
     return 1;
 }

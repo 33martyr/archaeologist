@@ -270,8 +270,36 @@ std::vector<PreparedMethod> collect_class_methods(
             }
             pm.params_decl = poss.str();
 
+            // Deterministically disambiguate ICF-folded duplicate slot signatures in the originating vtable
+            // so base declarations and derived `override` declarations always agree on `_SlotN` even on partial overrides!
+            bool dup_in_origin_vt = false;
+            for (const auto& cand_vt : session.model.vtables) {
+                if (cand_vt.rva == sig_source->vtable_rva) {
+                    for (const auto& earlier : cand_vt.methods) {
+                        if (earlier.slot_index >= sig_source->slot_index) break;
+                        if (earlier.is_destructor || earlier.is_deleting_destructor) continue;
+                        const std::string ename = sanitize_cpp_identifier(
+                            session.effective_method_name(earlier), "Function_" + format_rva_hex(earlier.target_rva));
+                        if (ename == mname && earlier.params.size() == sig_source->params.size()) {
+                            bool same_params = true;
+                            for (size_t pi = 0; pi < earlier.params.size(); ++pi) {
+                                if (earlier.params[pi].type != sig_source->params[pi].type) {
+                                    same_params = false;
+                                    break;
+                                }
+                            }
+                            if (same_params) {
+                                dup_in_origin_vt = true;
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+
             std::string sig_key = mname + "(" + pm.params_decl + ")";
-            if (!pm.is_override && used_signatures.contains(sig_key)) {
+            if (dup_in_origin_vt || used_signatures.contains(sig_key)) {
                 mname += "_Slot" + std::to_string(vm.slot_index);
                 sig_key = mname + "(" + pm.params_decl + ")";
             }
