@@ -40,7 +40,9 @@ ABI Archaeologist is **not** a replacement for IDA Pro or Ghidra—it operates o
 
 ---
 
-## Architecture & Multi-Pass Analysis Pipeline
+## Six-Stage Analysis Pipeline
+
+Each target flows through a deterministic **6-stage static pipeline** (powering the **5 capability pillars** detailed below):
 
 ```mermaid
 flowchart LR
@@ -63,7 +65,7 @@ flowchart LR
 
 ---
 
-## Five Core Intelligence Pillars
+## Five Capability Pillars
 
 ### 1. Architecture & Layout Intelligence
 - **Subsystem Relationship Recovery**: Reconstructs `Inherits` (primary, multiple-inheritance `+offset` with adjustor thunks, and `virtual` diamond `vbtable` bases), `Constructs / Spawns` (`A` allocates and invokes `B`'s constructor), and `Composes (Ptr)` (`A` stores `B*` into `[this + offset]`, including interprocedural constructor arguments).
@@ -113,6 +115,8 @@ All numbers below are reproducible via `archaeologist-cli.exe --benchmark -o doc
 | :--- | :--- | ---: | :---: | ---: | ---: | ---: | :---: | :---: |
 | **`msdia140.dll`** | Microsoft DIA SDK Production COM/C++ DLL (~2.7 MB) | 516.6 ms | **271** (`6` RTTI / `265` `/GR-` COM) | 288 | 7,369 | 4,639 | **0** | **PASS** (all 271 headers) |
 | **`dbghelp.dll`** | Windows System32 Production DLL (`C:\Windows\System32`) | 431.3 ms | **262** (`0` RTTI / `262` `/GR-`) | 279 | 6,815 | 5,800 | **0** | **PASS** (all 262 headers) |
+
+> **Soundness vs. Ground-Truth Correctness:** On stripped third-party binaries without PDBs, `cl.exe /std:c++20 /Zs` `PASS` proves **internal ABI layout self-consistency and valid C++20 compilation** (zero overlapping members, valid alignment/packing, and exact byte-offset accounting)—*not* semantic ground-truth accuracy, which is measured independently by the held-out DIA PDB comparisons in the controlled corpus above.
 
 ### 5. Bidirectional IDA Pro Interoperability
 - **IDA → ABI Archaeologist**: [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) exports renamed functions, prototypes, and local structs from IDA to `.ida_arch.json`.
