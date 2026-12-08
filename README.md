@@ -5,13 +5,28 @@
 
 **C++ Binary Intelligence, Security Surface & Architecture Evolution Platform for Windows PE Binaries (`x64` / `x86`)**
 
-ABI Archaeologist is a standalone **C++20** static binary intelligence platform, interactive reverse-engineering workbench (`Win32` + `DirectX 11` + `Dear ImGui Docking`), architecture-aware binary differ, security surface & driver inspector, and compilable C++20 SDK generator.
+ABI Archaeologist is a standalone **C++20** static binary intelligence platform, interactive reverse-engineering workbench (`Win32` + `DirectX 11` + `Dear ImGui Docking`), architecture-aware binary differ, Windows PE / `.sys` driver surface inspector, and compilable C++20 SDK generator.
 
-> **Positioning:** *IDA tells you what is inside a binary. ABI Archaeologist tells you how the software is put together, what security surface it exposes, and how its architecture changes across releases.*
-
-Rather than attempting lossy pseudocode decompilation or confidently inventing fields that machine code does not prove, ABI Archaeologist takes an **evidence-first** approach across five pillars: **Architecture Intelligence**, **Binary Evolution Intelligence**, **Security Surface & Driver Intelligence**, **Evidence Intelligence**, and **Bidirectional IDA Pro Interoperability**.
+> **Core Distinction:** *IDA Pro and Ghidra tell you what instructions and functions are inside a binary. ABI Archaeologist tells you how a compiled C++ application is put together as subsystems, how trustworthy each inferred layout is, what Windows security/driver surface it exposes, and how its ABI changed across releases.*
 
 ![ABI Archaeologist Interactive Walkthrough](docs/media/demo.gif)
+
+---
+
+## How ABI Archaeologist Compares to IDA Pro / Ghidra
+
+ABI Archaeologist is **not** a replacement for IDA Pro or Ghidra—it operates one abstraction layer higher and integrates bidirectionally with IDA (`7.x / 8.x / 9.x`).
+
+| Dimension | IDA Pro / Ghidra | ABI Archaeologist |
+| :--- | :--- | :--- |
+| **Primary Unit of Analysis** | **Functions, basic blocks & instructions** (CFG & C-like pseudocode) | **C++ classes, subsystems & ABI layouts** (`Inherits`, `Constructs/Spawns`, `Composes Class*`) |
+| **First-Minute Workflow** | Drops into entrypoints/exports and thousands of `sub_XXXX` routines | Maps an interactive **Subsystem Architecture Graph** in `<1s` with RVA-cited edge rationales |
+| **C++ Layout Reconstruction** | Manual struct creation (or flat RTTI dumps cluttered with `std::*` noise) | Filters `Application` vs. `Runtime/STL`, infers `sizeof(T)`, and separates **observed byte accesses** from **inferred C++ types** |
+| **Confidence & Calibration** | Implicit (a type is either applied or absent) | **Empirically calibrated 4-axis scores** (`Identity`, `VTable`, `sizeof`, `Layout`) validated against PDBs (`ECE = 6.47%`) |
+| **Version-to-Version Diffing** | External CFG plugins (`BinDiff` / `Diaphora`) focused on basic-block matching | Built-in **Architecture-Aware Binary Evolution (`--diff`)**: `sizeof` & VTable ABI breaks, shifted member offsets, new subsystem dependencies |
+| **Windows PE & `.sys` Triage** | Manual reversing of `DriverEntry` & `IRP_MJ_DEVICE_CONTROL` switch trees | Automated metadata-vs-enforcement mitigation audit, multi-signal driver classification, WDM `MajorFunction` & `CTL_CODE` (`METHOD_NEITHER`) decoding |
+| **Decompilation & Debugging** | **Full C pseudocode decompiler**, interactive debuggers, 60+ architectures | **No pseudocode decompiler or debugger**; static Windows PE (`x64`/`x86`) Zydis assembly inspection |
+| **Deliverable Output** | `.i64` / `.idb` / `.gpr` project database | Compilable **C++20 SDK** (`cl.exe /Zs` `static_assert`-verified `.hpp` headers), Markdown/HTML/JSON reports, and IDA annotation bundles |
 
 ---
 
@@ -25,13 +40,52 @@ Rather than attempting lossy pseudocode decompilation or confidently inventing f
 
 ---
 
-## Empirical Benchmark Corpus & Confidence Calibration
+## Architecture & Multi-Pass Analysis Pipeline
 
-All benchmarks below are reproducible via `archaeologist-cli.exe --benchmark -o docs/benchmarks` (full methodology and reproduction steps in [`BENCHMARKS.md`](BENCHMARKS.md), generated report in [`docs/benchmarks/benchmark_report.md`](docs/benchmarks/benchmark_report.md)) and enforced on every push by [`tests/fixtures/expected_corpus_baseline.json`](tests/fixtures/expected_corpus_baseline.json) in GitHub Actions CI.
+```mermaid
+flowchart LR
+    Bin["Compiled PE Binary\n(.dll / .exe / .sys)"] --> PE["1. PEImage Parser\nSections, .reloc, Imports,\nExports, .pdata, LoadConfig, TLS"]
+    PE --> RTTI["2. RTTI & /GR- VTable Pass\nCOL/CHD/BCD Hierarchy,\n.text vptr Gating, Domain Filter"]
+    RTTI --> Disasm["3. Zydis Layout Pass\n/Od Stack Spills, Inlined Ctors,\nSized Delete, /OPT:ICF, Fields"]
+    Disasm --> Intel["4. Architecture Intelligence\nFunction Roles, Xrefs, Globals,\nStrings & 4-Axis Reliability"]
+    Intel --> Sec["5. Security & Driver Pass\nMitigations, Multi-Signal .sys Role,\nIRP_MJ Dispatch, CTL_CODE & Caps"]
 
-### 1. Multi-Regime Compiler Corpus (Pure Stripped Binary vs. Ground-Truth PDB)
+    BinB["Updated Binary (v2)"] -. "--diff" .-> Diff["6. Binary Evolution Differ\nABI Breaks, Layout/VTable Drift,\nDependency & Security Deltas"]
+    Sec --> Diff
 
-The corpus compiles complex C++20 hierarchies—4-level single inheritance, empty-base optimization (`EBO`), embedded POD composition, multiple inheritance with adjustor thunks, virtual diamond inheritance (`vbtable`), `/OPT:ICF`-foldable twin virtual getters, and intentionally unreferenced dead fields—across **five MSVC compiler regimes** plus `SampleGameEngine`:
+    PDB["Optional .pdb\n(Microsoft DIA SDK)"] -. "TP/FP/FN & ECE Calibration" .-> Intel
+    IDAIn["IDA -> Archaeologist\n(ida_export_archaeologist.py)"] -. "Import Names/Types" .-> Intel
+
+    Sec --> GUI["DirectX 11 Research Workbench\n(ABIArchaeologist.exe)"]
+    Sec --> Out["Exported C++20 SDK & Reports\ninclude/*.hpp, metadata/*.json,\nida_annotations.json, HTML"]
+    Out -. "Archaeologist -> IDA\n(ida_apply_archaeologist.py)" .-> IDAOut["IDA Pro 7 / 8 / 9\nStructs, VTables & Comments"]
+```
+
+---
+
+## Five Core Intelligence Pillars
+
+### 1. Architecture & Layout Intelligence
+- **Subsystem Relationship Recovery**: Reconstructs `Inherits` (primary, multiple-inheritance `+offset` with adjustor thunks, and `virtual` diamond `vbtable` bases), `Constructs / Spawns` (`A` allocates and invokes `B`'s constructor), and `Composes (Ptr)` (`A` stores `B*` into `[this + offset]`, including interprocedural constructor arguments).
+- **Observed Access vs. Inferred Type**: Every member field records raw instruction evidence (`8B access: 1R/2W, ctor-init`) separately from type certainty (`High: SSE scalar float ops`, `High: Constructed object pointer`, `Medium: 32-bit GPR integer ops`, or `Unknown 4B scalar (zero-init only)`).
+- **4-Axis Explainable Reliability**: Independent `Identity`, `VTable`, `sizeof(T)` (strictly `0% UNKNOWN` when unobserved), and `Layout` sub-scores backed by human-readable justification bullets.
+
+### 2. Architecture-Aware Binary Evolution (`--diff`)
+Compares **Version A** vs. **Version B** of a `.dll`, `.exe`, or `.sys` (sample output in [`docs/benchmarks/sample_evolution/evolution_report.md`](docs/benchmarks/sample_evolution/evolution_report.md)):
+- **Class & VTable ABI Drift**: Flags added/removed classes, `sizeof(T)` changes, primary VTable slot additions/removals, and shifted or retyped member fields.
+- **Component Dependency Shifts**: Surfaces newly gained or dropped `Constructs` and `Composes (Ptr)` edges across subsystems (e.g., `Engine::CEntityManager` gaining an `Engine::CTelemetryService*` dependency).
+- **Function & Security Surface Deltas**: Pairs virtual slots (`Class::vslot#K`), constructors, and named exports across shifted RVAs (`old_rva -> new_rva`), reporting instruction count deltas, internal callee dependency deltas, new string references, mitigation regressions, and new IOCTLs or capabilities.
+
+### 3. Security Surface & Kernel Driver Intelligence
+- **Metadata vs. Enforcement Mitigation Audit**: Distinguishes PE header bits (`DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `GUARD_CF`, `NX_COMPAT`, `CET_COMPAT`) from verified binary tables (`.reloc` presence, `LoadConfig.GuardCFFunctionTable` count, `/GS` cookie VA, pre-entry TLS callback RVAs, embedded Authenticode certificate size, per-section Shannon entropy, and static `RWX` / HVCI compatibility caveats).
+- **Multi-Signal Driver Classification**: Never treats `IMAGE_SUBSYSTEM_NATIVE` alone as proof of a kernel driver—distinguishes `NativeUserModeNT` (`ntdll.dll`-only native images like `smss.exe`/`autochk.exe`) from `KernelDriver_WDM`, `KernelDriver_WDF`, and `KernelMinifilter` using executive imports, kernel paging sections (`INIT`/`PAGE`), entrypoints, and device strings.
+- **WDM Dispatch & `CTL_CODE` IOCTL Decoder**: Unwraps `/GS` `GsDriverEntry` stubs to locate `DriverEntry`, recovers `DriverObject->DriverUnload` (`+0x68`) and `MajorFunction[0..27]` (`+0x70..+0x148`), extracts ASCII/UTF-16LE `\Device\`, `\DosDevices\`, and SDDL strings, checks `IoCreateDevice` vs. `IoCreateDeviceSecure`, and decodes 32-bit `CTL_CODE` constants (`METHOD_BUFFERED` vs. high-risk **`METHOD_NEITHER`** raw user-pointer handling).
+- **RVA-Cited Capabilities & Controlled Patch Lab**: Maps imports, hash constants, and privileged/telemetry opcodes (`RDTSC`, `CPUID`, `SYSCALL`) to exact instruction RVAs. Includes `ControlledPatchLab` for authorized fault-injection experiments on owned test binaries (Zydis instruction-aligned `.archpatch` JSON manifests, Windows CNG SHA-256 verification, in-place overwrite refusal, RFC-1071 PE checksum recalculation, and byte-exact revert verification).
+
+### 4. Empirical PDB Calibration & Real-World Soundness
+All numbers below are reproducible via `archaeologist-cli.exe --benchmark -o docs/benchmarks` (full methodology in [`BENCHMARKS.md`](BENCHMARKS.md)) and enforced in CI against [`tests/fixtures/expected_corpus_baseline.json`](tests/fixtures/expected_corpus_baseline.json):
+
+#### Controlled Multi-Regime Corpus (Pure Stripped Binary vs. Held-Out PDB)
 
 | Target Binary | MSVC Compiler Regime | Time | Class TP / FP / FN | Class Prec / Rec | Exact `sizeof` Prec | Field Offset Prec / Rec | `cl.exe /Zs` |
 | :--- | :--- | ---: | :---: | :---: | :---: | :---: | :---: |
@@ -42,90 +96,43 @@ The corpus compiles complex C++20 hierarchies—4-level single inheritance, empt
 | **`Corpus_LTCG`** | `/O2 /Ob2 /GL /LTCG /OPT:ICF` (Whole-Program LTCG) | 3.6 ms | 13 / 0 / 0 | **100.0%** / **100.0%** | **100.0%** (5/5) | **85.0%** / **70.8%** | **PASS** |
 | **`Corpus_NoRTTI`** | `/O2 /Ob2 /GR- /OPT:ICF` (RTTI Disabled) | 2.3 ms | 5 / 0 / 2 | **100.0%** / **71.4%** | **80.0%** (4/5) | **100.0%** / **96.2%** | **PASS** |
 
-*Every exported header across every target is compiled by `cl.exe /std:c++20 /Zs -DABI_ARCHAEOLOGIST_VERIFY_OFFSETS` to verify zero C++ syntax errors, non-overlapping member layouts, and byte-exact `sizeof` / `offsetof` `static_assert` invariants.*
+#### Measurable Confidence Calibration ($N = 247$ Atomic Predictions)
 
-### 2. Measurable Confidence Calibration (What Does a `94%` Score Actually Mean?)
-
-Instead of treating confidence as an arbitrary heuristic sum, ABI Archaeologist bins every atomic prediction (class identity, exact `sizeof(T)` claims, and inferred member offset/type predictions, $N = 247$ across the corpus) and compares **Mean Predicted Confidence** against **Measured Empirical Accuracy** vs. PDB ground truth:
-
-| Confidence Bucket | Atomic Predictions ($N$) | Mean Predicted Confidence | Measured Empirical Accuracy | Calibration Gap |
+| Confidence Bucket | Predictions ($N$) | Mean Predicted Confidence | Measured Empirical Accuracy | Calibration Gap |
 | :--- | ---: | ---: | ---: | ---: |
-| `0% – 50%` *(Low / Zero-Init Ambiguous)* | 3 | 45.3% | **100.0%** | +54.7% *(conservative)* |
-| `50% – 75%` *(Medium / Width-Only Scalar)* | 53 | 65.7% | **86.8%** | +21.1% *(conservative)* |
+| `0% – 50%` *(Zero-Init Ambiguous)* | 3 | 45.3% | **100.0%** | +54.7% *(conservative)* |
+| `50% – 75%` *(Width-Only Scalar)* | 53 | 65.7% | **86.8%** | +21.1% *(conservative)* |
 | `75% – 90%` *(Strong Instruction Evidence)* | 54 | 81.7% | **83.3%** | **+1.7%** |
-| `90% – 100%` *(High / RTTI + Sized-Delete + SSE/Ptr)* | 137 | 94.0% | **95.6%** | **+1.7%** |
+| `90% – 100%` *(RTTI + Sized-Delete + SSE/Ptr)* | 137 | 94.0% | **95.6%** | **+1.7%** |
 
-- **Aggregate Expected Calibration Error (ECE):** **`6.47%`**
-- **Zero Overconfidence:** In every bucket, measured empirical accuracy meets or exceeds predicted confidence. High-confidence predictions (`90%–100%`, mean `94.0%`) achieve **`95.6%`** empirical precision.
+- **Aggregate Expected Calibration Error (ECE):** **`6.47%`** (zero overconfident buckets).
 
-### 3. Unfamiliar Real-World Production Binaries (Structural & Header Soundness)
+#### Unfamiliar Production Binaries (Zero-PDB Structural & `cl.exe /Zs` Soundness)
 
-Validating only on synthetic samples we control is insufficient. The benchmark and CTest suite also analyze unrelated, stripped Microsoft production binaries on disk, auditing for invalid vtable code targets, overlapping fields, alignment violations, and full `cl.exe /std:c++20 /Zs` compilation of all generated C++20 headers:
-
-| Production Binary | Profile | Analysis Time | Recovered App Classes (`RTTI` / `/GR-`) | VTables | Classified Functions | Xrefs | Soundness Errors | `cl.exe /Zs` (`static_assert`) |
+| Production Binary | Profile | Time | Recovered App Classes (`RTTI` / `/GR-`) | VTables | Functions | Xrefs | Soundness Errors | `cl.exe /Zs` (`static_assert`) |
 | :--- | :--- | ---: | :---: | ---: | ---: | ---: | :---: | :---: |
 | **`msdia140.dll`** | Microsoft DIA SDK Production COM/C++ DLL (~2.7 MB) | 516.6 ms | **271** (`6` RTTI / `265` `/GR-` COM) | 288 | 7,369 | 4,639 | **0** | **PASS** (all 271 headers) |
 | **`dbghelp.dll`** | Windows System32 Production DLL (`C:\Windows\System32`) | 431.3 ms | **262** (`0` RTTI / `262` `/GR-`) | 279 | 6,815 | 5,800 | **0** | **PASS** (all 262 headers) |
 
----
-
-## Technical Cautions & Compiler Optimization Realities
-
-Recovering C++ architecture from optimized machine code is fundamentally lossy. ABI Archaeologist is designed around **trustworthy conservatism**—preferring `Unknown` or explicit byte padding over fabricated class layouts:
-
-1. **Constructor Inlining (`/O2 /Ob2`, `/LTCG`)**: Aggressive optimization frequently inlines base and derived constructors directly into allocation callers (`ExerciseCorpusWorkload`), eliminating standalone constructor symbols. ABI Archaeologist tracks `operator new(size)` allocations to the *final* primary vtable installed at `[reg + 0]` (`100%` exact `sizeof` precision on `Corpus_O2_Inlined` and `Corpus_LTCG`) and stops inlined field-harvesting windows as soon as a sibling/derived vtable or `.rdata` `vbtable` is installed.
-2. **Dead & Unreferenced Fields (Precision over Recall)**: Notice in the corpus table that under `/O1`, `/O2`, and `/LTCG`, **Field Offset Recall drops to `62.5%–70.8%`** while **Precision holds at `83.3%–85.0%`**. When the compiler eliminates stores to unreferenced fields (such as `CNode::m_deadUnreferencedPadding`) or folds constants, no binary evidence of that member exists. Rather than guessing, ABI Archaeologist leaves unreferenced spans as explicit `uint8_t pad_0xXX[N]` byte arrays so downstream offsets remain byte-accurate.
-3. **`/OPT:ICF` Identical COMDAT Folding**: Linker ICF merges byte-identical virtual functions across completely unrelated classes (e.g., `CNode::GetChannelOrUid` and `CAudioBus::GetChannelId` both compiling to `mov eax, [rcx+8]; ret`). ABI Archaeologist detects virtual target RVAs shared across disjoint root hierarchies, flags them `[ICF-shared]`, and avoids false cross-hierarchy ownership merges.
-4. **`/GR-` (RTTI Disabled) Trade-offs**: Without RTTI `CompleteObjectLocator` metadata, naive `.rdata` pointer scanning misclassifies `switch` jump tables and function-pointer arrays as vtables. ABI Archaeologist gates `/GR-` `AnonClass_0xXXXX` creation strictly on `.reloc`-backed executable pointer arrays referenced by `.text` `LEA reg, [rip + table]` + `[obj + 0] = reg` vptr stores—yielding **`100.0%` class precision (`0` false positives)** on `Corpus_NoRTTI`, while honestly missing pure abstract base interfaces whose vptr writes were completely optimized out (`71.4%` recall).
-5. **Zero-Init Ambiguity & Conservative Function Labels**: A constructor instruction `mov dword ptr [rcx+0x10], 0` could initialize an `int32_t`, `uint32_t`, `float`, or `enum`. Zero-only stores are capped at **`38%–40%` confidence** (`Unknown 4B/8B scalar (zero-init only)`). Likewise, methods performing SSE scalar math are labeled **`FP State Mutator`** (not assumed to be a game `Update()` loop), non-loop multi-field writers are labeled **`Bulk State Writer`**, and functions lacking structural markers are reported as **`Unknown`**.
-6. **Packed Production Structs (`#pragma pack`)**: Production Win32/COM binaries (`msdia140.dll`, `dbghelp.dll`) frequently use `#pragma pack(4)` or unaligned 8-byte fields (`offset % 8 == 4`). The C++20 exporter automatically detects non-natural field alignment or tail size and wraps affected structs in `#pragma pack(push, 1)` / `#pragma pack(pop)` so `offsetof` and `sizeof` match the binary layout identically.
+### 5. Bidirectional IDA Pro Interoperability
+- **IDA → ABI Archaeologist**: [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) exports renamed functions, prototypes, and local structs from IDA to `.ida_arch.json`.
+- **ABI Archaeologist → IDA**: Every export writes `metadata/ida_annotations.json`; [`tools/ida_apply_archaeologist.py`](tools/ida_apply_archaeologist.py) imports reconstructed C++ structs, names vtables and `sub_*` constructors/methods, and attaches RVA-cited behavioral and security comments in IDA without overwriting user symbols.
 
 ---
 
-## Core Capabilities
+## Current Scope vs. What Is Missing (Honest Limitations & Roadmap)
 
-| Reverse Engineer's Question | What ABI Archaeologist Provides | Underlying Binary Evidence |
+To evaluate ABI Archaeologist objectively against full reverse-engineering suites and future research goals, here is what is **implemented today** vs. **what is not yet implemented**:
+
+| Area | Status Today (`v3.0`) | What Is Missing / Planned Next |
 | :--- | :--- | :--- |
-| **What application subsystems exist?** | Domain-filtered class catalog (`Application` vs. `Runtime/STL` + `/GR-` `AnonClass_*`) | MSVC RTTI (`COL`/`CHD`/`BCD`) + `.text`-verified `/GR-` vptr installations |
-| **How do subsystems connect & *why*?** | Interactive **Architecture Graph** with edge-hover *"Why inferred?"* tooltips | `Inherits` (`Primary`, `MI +off`, `Virtual`), `Constructs/Spawns`, `Composes (Ptr)` with exact RVA rationales |
-| **How are objects allocated & sized?** | Exact `sizeof(T)` vs. `(min)` lower-bound field estimates (`0%` if unknown) | C++14 sized `operator delete(ptr, size)`, out-of-line & inlined `operator new(size)` tracking |
-| **What does this function do?** | Conservative **Function Intelligence** role + explicit *"Why?"* bullets | Zydis instruction profiling (`/Od` stack-home spills, vptr stores, heap allocs, SSE mutators, bit-mixers, vcall loops) |
-| **Where is this class constructed or used?** | **Cross-Reference (Xref) Intelligence** + right-click graph navigation | 1-click jump from graph wires, node context menus, or Xref rows directly to annotated Zydis assembly |
-| **What leads should I inspect first?** | **Semantic Discovery** (ranked strings, typed `.data` singletons, constants) | `.rdata` string `LEA` Xrefs attributed to classes, `.data` global instance stores (`g_WorldEntityManager`) |
-| **How trustworthy is each claim?** | **4-Axis Reliability Breakdown** + **TP/FP/FN & ECE Calibration Scorecard** | Separate `Identity`, `VTable`, `sizeof(T)`, and `Layout` sub-scores validated against DIA SDK PDB symbols |
-| **What changed between releases?** | **Architecture-Aware Binary Evolution (`--diff`)** | Added/removed/modified classes, `sizeof` & VTable ABI breaks, new subsystem dependencies, function RVA & behavior deltas |
-| **What security surface is exposed?** | **PE Security & Driver/IOCTL Intelligence** | Metadata-vs-enforcement mitigations, multi-signal WDM/KMDF driver classification, `MajorFunction` & `CTL_CODE` (`METHOD_NEITHER`) audit, RVA-cited capabilities |
-
----
-
-## v3 Capabilities: Binary Evolution, Security Surface & IDA Interoperability
-
-### 1. Architecture-Aware Binary Evolution (`--diff`)
-Load two versions of a `.dll`, `.exe`, or `.sys` (in the **`Binary Evolution`** workspace tab or via `archaeologist-cli v1.dll --diff v2.dll`) to track structural drift across releases (sample output in [`docs/benchmarks/sample_evolution/evolution_report.md`](docs/benchmarks/sample_evolution/evolution_report.md)):
-- **ABI-Breaking Layout & VTable Drift**: Detects added/removed classes, `sizeof(T)` expansion/shrinkage, primary VTable slot additions/reorderings, and shifted or retyped member offsets.
-- **Subsystem Dependency Evolution**: Flags newly introduced or dropped `Constructs` and `Composes (Ptr)` relationships (e.g., `Engine::CEntityManager` gaining an `Engine::CTelemetryService*` dependency).
-- **Function & Security Surface Deltas**: Pairs virtual slots, constructors, and named functions across shifted RVAs (`old_rva -> new_rva`), reporting instruction deltas, callee dependency shifts, new string references, mitigation regressions, and newly added IOCTLs or capabilities.
-
-### 2. PE Hardening, Multi-Signal Driver Surface & Capability Intelligence
-- **Metadata vs. Enforcement Mitigation Audit**: Distinguishes PE header flags (`DYNAMIC_BASE`, `GUARD_CF`, `NX_COMPAT`, `CET_COMPAT`) from verified binary structures (`.reloc` presence, `LoadConfig.GuardCFFunctionTable`, `/GS` cookie VA, pre-entry TLS callbacks, Authenticode blob presence, per-section Shannon entropy, and `RWX` / HVCI compatibility caveats).
-- **Evidence-Based Driver & IOCTL Inspector**: Classifies `UserModePE`, `NativeUserModeNT` (avoiding false driver classification on `ntdll.dll`-only `IMAGE_SUBSYSTEM_NATIVE` images), `KernelDriver_WDM`, `KernelDriver_WDF`, and `KernelMinifilter` using multi-signal evidence; unwraps `/GS` `GsDriverEntry` stubs; recovers `DriverObject->MajorFunction` handlers and `\Device\` / `\DosDevices\` UTF-16LE objects; and decodes `CTL_CODE` IOCTL constants (`METHOD_BUFFERED` vs. high-risk `METHOD_NEITHER` raw user pointers).
-- **RVA-Cited Capability Findings & Controlled Patch Lab**: Every security-relevant capability cites supporting imports, constants, or opcodes (`RDTSC`, `CPUID`, `SYSCALL`) with exact RVAs and 1-click Zydis ASM navigation. For authorized fault-injection testing on owned binaries, `ControlledPatchLab` supports instruction-aligned `.archpatch` manifests with CNG SHA-256 verification, RFC-1071 PE checksum updates, non-destructive output enforcement, and byte-exact revert verification.
-
-### 3. Bidirectional IDA Pro Interoperability (`IDA 7.x / 8.x / 9.x`)
-- **IDA → ABI Archaeologist**: Run [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) in IDA to export user-renamed functions, prototypes, and structs to `<binary>.ida_arch.json`.
-- **ABI Archaeologist → IDA**: Every project export generates `metadata/ida_annotations.json`; run [`tools/ida_apply_archaeologist.py`](tools/ida_apply_archaeologist.py) in IDA to import reconstructed C++ structs, name vtables and unnamed `sub_*` routines, and attach RVA-cited behavioral and security evidence comments without clobbering existing symbols.
-
----
-
-## Interactive Desktop Workbench (`ABIArchaeologist.exe`)
-
-Built natively with **Win32 + Direct3D 11 + Dear ImGui Docking** for instant startup and 60 FPS navigation even on 270+ class production DLLs:
-
-- **Interactive Graph Exploration**:
-  - **Hover Any Relationship Wire**: Displays an immediate *"Why Was This Relationship Inferred?"* rationale tooltip citing the exact instruction RVA, constructor target, or `[this + offset]` pointer store, with **left-click on any wire** jumping straight to that instruction in the Zydis `Function & ASM` tab.
-  - **Right-Click Any Class Card**: Context menu to **Follow Constructors** (`[rcx+0] = vftable`), inspect **Who Constructs / Spawns This?**, jump directly to any **Virtual Method Slot** in assembly, or toggle **1-Hop Neighborhood Isolation** (enabled automatically on large binaries with `>55` classes so graphs stay clean and readable).
-- **Drag-and-Drop Workflow**: Drop `.dll`/`.exe` (analyze binary), `.pdb` (score TP/FP/FN calibration & enrich), `.json` (import IDA types/names), or `.archproj` (restore non-destructive user renames & node coordinates).
-- **Non-Destructive `UserOverlay` & Live C++20 Header Preview**: Rename classes, namespaces, virtual methods, and member types with instant `.hpp` preview and `static_assert` layout verification guards.
+| **Runtime Behavior Correlation** | **Static analysis only** (imports, strings, Zydis instructions, dispatch tables) | **Runtime Behavior Lab (ETW / Trace Importer)**: correlating live VM execution traces (process/module loads, `DeviceIoControl` calls, registry/network events) back to static functions and classes |
+| **Multi-Binary Ecosystem Graph** | **Single-PE analysis** + **2-version (`v1 -> v2`) evolution diffing** | **Unified Multi-Module Workspace**: loading `Client.exe` + `Engine.dll` + `Service.exe` + `Driver.sys` together to graph cross-binary imports, IPC, and user-to-kernel IOCTL callers |
+| **Compiler & OS ABI Coverage** | **Windows PE (`x64` / `x86`) + MSVC ABI** (RTTI, `/GR-`, `#pragma pack`) | **Itanium C++ ABI (`Clang` / `GCC` / MinGW)** (`_ZTV` / `__si_class_type_info`) and **ELF / Mach-O** containers |
+| **Decompilation & Dataflow Depth** | Bounded Zydis register/stack-spill tracking + forward-branch scanning | **Full CFG / SSA Lifting**: loop-carried pointer alias analysis, indirect call devirtualization across arbitrary call depth, and C pseudocode generation (currently delegated to IDA/Ghidra) |
+| **Kernel Driver Frameworks** | **WDM** `DriverObject->MajorFunction` & `CTL_CODE` decoding; KMDF/Minifilter role detection | **Deep KMDF & Minifilter Callback Extraction**: decoding `WDF_DRIVER_CONFIG` / `WdfIoQueueCreate` dispatch tables and `FLT_OPERATION_REGISTRATION` callback arrays |
+| **Dead / Optimized-Out C++ State** | Leaves unreferenced member spans as byte-accurate `uint8_t pad_0xXX[N]` (`62.5%–70.8%` field recall under `/O2` & `/LTCG`) | Inherent static limit without symbols: completely dead fields and fully inlined pure-interface `/GR-` bases leave zero machine-code footprint |
+| **Authenticode Verification** | Detects embedded `WIN_CERTIFICATE` presence and byte length | **Cryptographic PKCS#7 / WinTrust / Catalog Verification**: checking certificate chains, timestamps, and revocation lists |
 
 ---
 
@@ -133,23 +140,21 @@ Built natively with **Win32 + Direct3D 11 + Dear ImGui Docking** for instant sta
 
 ### Prerequisites
 - **Windows 10 / 11 (x64)**
-- **Visual Studio 2022 or newer** (MSVC C++20 workload, bundled CMake & Ninja; optional **DIA SDK** auto-detected for native `.pdb` calibration and registration-free `msdia140.dll` staging)
+- **Visual Studio 2022 or newer** (MSVC C++20 workload, bundled CMake & Ninja; **DIA SDK** auto-detected for native `.pdb` calibration and registration-free `msdia140.dll` staging)
 
-### One-Command Build & Regression Test Suite
+### Build & Run Strict Verification Suite (`217` Assertions, `0` Silent Skips)
 
 ```bat
 build.bat --test
 ```
 
-Compiles the core library, CLI, DirectX 11 GUI, `SampleGameEngine.dll`, and all 5 `Corpus_*` compiler-regime DLLs, then runs `archaeologist-tests.exe` to verify subsystem graph recovery, empirical PDB calibration thresholds against [`tests/fixtures/expected_corpus_baseline.json`](tests/fixtures/expected_corpus_baseline.json), unfamiliar real-world DLL soundness (`msdia140.dll`, `dbghelp.dll`), and `cl.exe /std:c++20 /Zs` `static_assert` compilation across all reconstructed headers.
-
-### Desktop Workbench & CLI Commands
+### Desktop Workbench & CLI Quick Reference
 
 ```powershell
-# Launch the interactive DirectX 11 workbench:
+# Launch interactive DirectX 11 workbench (Architecture, Security Surface & Binary Evolution tabs):
 .\build\bin\ABIArchaeologist.exe .\build\bin\stripped\SampleGameEngine_stripped.dll
 
-# Analyze any PE binary (.dll / .exe / .sys) and export C++20 SDK + IDA & Security JSONs:
+# Reconstruct a PE binary (.dll / .exe / .sys) into a compilable C++20 SDK + IDA & Security JSONs:
 .\build\bin\archaeologist-cli.exe TargetBinary.dll -o .\Reconstructed
 
 # Run Architecture-Aware Binary Evolution & ABI Drift comparison between two releases:
@@ -158,21 +163,12 @@ Compiles the core library, CLI, DirectX 11 GUI, `SampleGameEngine.dll`, and all 
 # Audit a Windows kernel driver (.sys) for WDM IRP handlers, decoded CTL_CODE IOCTLs & RVA-cited capabilities:
 .\build\bin\archaeologist-cli.exe .\build\bin\SampleMockDriver.sys --no-export
 
-# Apply a SHA-256-verified .archpatch manifest to an owned test binary (writes to separate output path):
+# Apply a SHA-256-verified .archpatch manifest to an owned test binary (non-destructive separate output):
 .\build\bin\archaeologist-cli.exe OwnedTest.dll --apply-patch Experiment.archpatch -o OwnedTest_patched.dll
 
-# Run the full 5-regime + real-world DLL empirical benchmark & confidence calibration suite:
+# Reproduce the 5-regime compiler corpus, ECE calibration & real-world DLL benchmark report:
 .\build\bin\archaeologist-cli.exe --benchmark -o .\docs\benchmarks
-
-# Validate pure-binary precision/recall & ECE calibration against a PDB without overwriting inferred names:
-.\build\bin\archaeologist-cli.exe .\build\bin\corpus\Corpus_O2_Inlined.dll --validate-pdb .\build\bin\corpus\Corpus_O2_Inlined.pdb --no-export
-
-# Enrich reconstruction with PDB symbols, IDA Pro JSON export, and a saved .archproj user overlay:
-.\build\bin\archaeologist-cli.exe TargetBinary.dll --pdb TargetBinary.pdb --ida TargetBinary.ida_arch.json --session MyEdits.archproj -o .\EngineSDK
 ```
-
-### IDA Pro Integration (`IDA 7.x / 8.x / 9.x`)
-Run [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) inside IDA (`File -> Script file...`) to export demangled names, function prototypes, and local C++ structs to `<binary>.ida_arch.json`, then drop it onto `ABIArchaeologist.exe` or pass `--ida`.
 
 ---
 
@@ -180,24 +176,27 @@ Run [`tools/ida_export_archaeologist.py`](tools/ida_export_archaeologist.py) ins
 
 ```text
 archaeologist/
-├── .github/workflows/ci.yml          # Automated Windows MSVC build, CTest & benchmark artifact CI
-├── BENCHMARKS.md                     # Step-by-step corpus, calibration & real-world reproduction guide
+├── .github/workflows/ci.yml          # Windows MSVC build, strict CTest & benchmark artifact CI
+├── BENCHMARKS.md                     # Reproducible corpus, DIA ground-truth & ECE methodology
 ├── LICENSE                           # MIT License
 ├── CMakeLists.txt                    # C++20 CMake build (Zydis, Dear ImGui Docking, nlohmann/json, DIA SDK)
 ├── build.bat                         # One-command Visual Studio + Ninja build & CTest runner
 ├── docs/
-│   ├── benchmarks/                   # Generated empirical corpus & calibration report (.md + .json)
+│   ├── benchmarks/                   # Multi-regime calibration report + v1->v2 sample evolution diff
 │   └── media/                        # DirectX 11 workbench walkthrough GIF & high-res screenshots
-├── include/archaeologist/            # Core IR, PE parser, analyzers, PDB validator, benchmark & exporter headers
+├── include/archaeologist/            # Core IR, PE, RTTI/Disasm/Intel, Security, Evolution & Patch Lab headers
 ├── src/
-│   ├── core/                         # Static analysis, /GR- & RTTI recovery, calibration & SDK exporter
-│   ├── cli/main_cli.cpp              # Batch CLI & `--benchmark` runner (archaeologist-cli.exe)
-│   └── gui/                          # Win32 + DirectX 11 + ImGui Docking workbench (ABIArchaeologist.exe)
+│   ├── core/                         # Static analysis, /GR- recovery, security/driver audit, diff & exporter
+│   ├── cli/main_cli.cpp              # Batch CLI, `--diff`, `--apply-patch` & `--benchmark` runner
+│   └── gui/                          # Win32 + DirectX 11 + ImGui Docking research workbench
 ├── samples/
-│   ├── sample_engine/                # Multi-subsystem game engine DLL fixture (SampleGameEngine.dll)
-│   └── corpus/corpus_hierarchy.cpp   # Ground-truth hierarchy compiled across /Od, /O1, /O2, /LTCG, and /GR-
+│   ├── sample_engine/                # SampleGameEngine v1 & v2 DLL fixtures (architecture & evolution tests)
+│   ├── corpus/corpus_hierarchy.cpp   # Ground-truth hierarchy compiled across /Od, /O1, /O2, /LTCG, and /GR-
+│   └── mock_driver/                  # WDM SampleMockDriver.sys & Native-NT SampleNativeUserNT.exe fixtures
 ├── tests/
 │   ├── fixtures/expected_corpus_baseline.json # Committed golden regression & calibration thresholds
-│   └── test_archaeologist.cpp        # End-to-end CTest suite + real-world DLL cl.exe /Zs layout validator
-└── tools/ida_export_archaeologist.py # IDAPython 7.x / 8.x / 9.x bridge script
+│   └── test_archaeologist.cpp        # 217-assertion E2E test suite (0 silent skips)
+└── tools/
+    ├── ida_export_archaeologist.py   # IDAPython 7/8/9: IDA Pro -> ABI Archaeologist exporter
+    └── ida_apply_archaeologist.py    # IDAPython 7/8/9: ABI Archaeologist -> IDA Pro struct/comment importer
 ```
