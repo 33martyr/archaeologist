@@ -284,8 +284,16 @@ bool ClassGraphCanvas::draw(
     AnalysisSession& session,
     std::string& selected_class_key,
     ImFont* mono_font,
-    GraphNavigationAction* out_nav) {
+    GraphNavigationAction* out_nav,
+    const BinaryEvolutionReport* evo_overlay) {
     bool selection_changed = false;
+
+    std::unordered_map<std::string, const ClassEvolutionDiff*> evo_by_new_key;
+    if (evo_overlay) {
+        for (const auto& cd : evo_overlay->class_diffs) {
+            if (!cd.new_key.empty()) evo_by_new_key[cd.new_key] = &cd;
+        }
+    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7.0f, 6.0f));
     ImGui::SetNextItemWidth(150.0f);
@@ -642,8 +650,15 @@ bool ClassGraphCanvas::draw(
 
         const bool is_sel = (selected_class_key == cls.key);
         const bool is_hov = (hovered_key == cls.key);
+        const ClassEvolutionDiff* evo_cd = nullptr;
+        if (auto eit = evo_by_new_key.find(cls.key); eit != evo_by_new_key.end()) {
+            evo_cd = eit->second;
+        }
+
+        const bool is_unchanged_in_diff = (evo_overlay != nullptr && evo_cd != nullptr &&
+                                           evo_cd->kind == DiffChangeKind::Unchanged);
         const bool is_dimmed = (!search_query_.empty() && !matched_keys.contains(cls.key));
-        const int alpha = is_dimmed ? 95 : 255;
+        const int alpha = is_dimmed ? 95 : (is_unchanged_in_diff && !is_sel ? 165 : 255);
 
         const float rounding = 7.0f * zoom_;
         const float hdr_h = 48.0f * zoom_;
@@ -654,18 +669,37 @@ bool ClassGraphCanvas::draw(
         dl->AddRectFilled(s0, s1, IM_COL32(22, 27, 36, alpha), rounding);
 
         ImU32 hdr_col = confidence_header_color(cls);
+        ImU32 border_col = IM_COL32(58, 70, 88, alpha);
+        float border_w = 1.3f;
+
+        if (evo_overlay && evo_cd) {
+            if (evo_cd->kind == DiffChangeKind::Added) {
+                hdr_col = IM_COL32(20, 128, 72, 255);
+                border_col = IM_COL32(68, 236, 142, 255);
+                border_w = 2.4f;
+            } else if (evo_cd->kind == DiffChangeKind::Modified && evo_cd->is_abi_breaking) {
+                hdr_col = IM_COL32(168, 78, 16, 255);
+                border_col = IM_COL32(255, 168, 52, 255);
+                border_w = 2.4f;
+            } else if (evo_cd->kind == DiffChangeKind::Modified) {
+                hdr_col = IM_COL32(24, 98, 152, 255);
+                border_col = IM_COL32(88, 198, 255, 255);
+                border_w = 2.1f;
+            } else {
+                hdr_col = IM_COL32(36, 44, 56, alpha);
+            }
+        }
+
         if (is_dimmed) hdr_col = (hdr_col & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << 24);
         dl->AddRectFilled(s0, ImVec2(s1.x, s0.y + hdr_h), hdr_col, rounding, ImDrawFlags_RoundCornersTop);
 
-        ImU32 border_col = IM_COL32(58, 70, 88, alpha);
-        float border_w = 1.3f;
         if (is_sel) {
             border_col = IM_COL32(96, 212, 255, 255);
-            border_w = 2.6f;
+            border_w = 3.0f;
         } else if (!search_query_.empty() && matched_keys.contains(cls.key)) {
             border_col = IM_COL32(72, 232, 152, 240);
             border_w = 2.2f;
-        } else if (is_hov) {
+        } else if (is_hov && border_w < 2.0f) {
             border_col = IM_COL32(130, 165, 210, 240);
             border_w = 1.8f;
         }
@@ -674,7 +708,12 @@ bool ClassGraphCanvas::draw(
         if (zoom_ >= 0.16f) {
             dl->PushClipRect(s0, s1, true);
 
-            const std::string title = (zoom_ >= 0.34f) ? session.effective_qualified_name(cls) : cls.short_name;
+            std::string title = (zoom_ >= 0.34f) ? session.effective_qualified_name(cls) : cls.short_name;
+            if (evo_overlay && evo_cd) {
+                if (evo_cd->kind == DiffChangeKind::Added) title = "[+NEW] " + title;
+                else if (evo_cd->kind == DiffChangeKind::Modified && evo_cd->is_abi_breaking) title = "[ABI BREAK] " + title;
+                else if (evo_cd->kind == DiffChangeKind::Modified) title = "[~MOD] " + title;
+            }
             dl->AddText(ImGui::GetFont(), std::max(9.5f, scaled_font * 1.05f),
                         ImVec2(s0.x + 10.0f * zoom_, s0.y + 6.0f * zoom_),
                         IM_COL32(245, 250, 255, alpha), title.c_str());
@@ -683,7 +722,11 @@ bool ClassGraphCanvas::draw(
                 char meta_line[128];
                 const uint32_t eff_sz = session.effective_size(cls);
                 const int pct = static_cast<int>(cls.overall_confidence * 100.0 + 0.5);
-                if (eff_sz == 0) {
+                if (evo_overlay && evo_cd && evo_cd->kind == DiffChangeKind::Modified) {
+                    std::snprintf(meta_line, sizeof(meta_line), "sizeof: 0x%X->0x%X  |  VT: %u->%u slots",
+                                  evo_cd->old_sizeof, evo_cd->new_sizeof,
+                                  evo_cd->old_vtable_slots, evo_cd->new_vtable_slots);
+                } else if (eff_sz == 0) {
                     std::snprintf(meta_line, sizeof(meta_line), "sizeof: UNKNOWN  |  ev: %d%%", pct);
                 } else {
                     std::snprintf(meta_line, sizeof(meta_line), "sizeof: 0x%X%s  |  ev: %d%%%s%s%s",
@@ -780,14 +823,21 @@ bool ClassGraphCanvas::draw(
 
     // 4. Legend + Corner Minimap
     const ImVec2 leg_p{canvas_p0.x + 12.0f, canvas_p1.y - 28.0f};
-    dl->AddRectFilled(ImVec2(leg_p.x - 6.0f, leg_p.y - 4.0f), ImVec2(leg_p.x + 635.0f, leg_p.y + 20.0f),
+    dl->AddRectFilled(ImVec2(leg_p.x - 6.0f, leg_p.y - 4.0f), ImVec2(leg_p.x + 655.0f, leg_p.y + 20.0f),
                       IM_COL32(15, 20, 28, 225), 5.0f);
-    dl->AddText(leg_p, IM_COL32(115, 195, 245, 255), "Inherits");
-    dl->AddText(ImVec2(leg_p.x + 70.0f, leg_p.y), IM_COL32(190, 130, 250, 255), "MI (+off)");
-    dl->AddText(ImVec2(leg_p.x + 155.0f, leg_p.y), IM_COL32(235, 185, 65, 255), "Virtual Base");
-    dl->AddText(ImVec2(leg_p.x + 258.0f, leg_p.y), IM_COL32(82, 224, 150, 255), "Composes (Ptr)");
-    dl->AddText(ImVec2(leg_p.x + 382.0f, leg_p.y), IM_COL32(250, 146, 72, 255), "Spawns");
-    dl->AddText(ImVec2(leg_p.x + 450.0f, leg_p.y), IM_COL32(155, 170, 192, 230), "| Right-click node / hover wire");
+    if (evo_overlay) {
+        dl->AddText(leg_p, IM_COL32(68, 236, 142, 255), "[+NEW] Added");
+        dl->AddText(ImVec2(leg_p.x + 115.0f, leg_p.y), IM_COL32(255, 168, 52, 255), "[ABI BREAK] Layout/VTable Shift");
+        dl->AddText(ImVec2(leg_p.x + 355.0f, leg_p.y), IM_COL32(88, 198, 255, 255), "[~MOD] Updated");
+        dl->AddText(ImVec2(leg_p.x + 480.0f, leg_p.y), IM_COL32(145, 160, 180, 220), "| Slate = ABI Compatible");
+    } else {
+        dl->AddText(leg_p, IM_COL32(115, 195, 245, 255), "Inherits");
+        dl->AddText(ImVec2(leg_p.x + 70.0f, leg_p.y), IM_COL32(190, 130, 250, 255), "MI (+off)");
+        dl->AddText(ImVec2(leg_p.x + 155.0f, leg_p.y), IM_COL32(235, 185, 65, 255), "Virtual Base");
+        dl->AddText(ImVec2(leg_p.x + 258.0f, leg_p.y), IM_COL32(82, 224, 150, 255), "Composes (Ptr)");
+        dl->AddText(ImVec2(leg_p.x + 382.0f, leg_p.y), IM_COL32(250, 146, 72, 255), "Spawns");
+        dl->AddText(ImVec2(leg_p.x + 450.0f, leg_p.y), IM_COL32(155, 170, 192, 230), "| Right-click node / hover wire");
+    }
 
     if (show_minimap_ && !nodes_.empty() && canvas_sz.x > 360.0f && canvas_sz.y > 260.0f) {
         const ImVec2 mm_sz{175.0f, 115.0f};

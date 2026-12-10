@@ -131,6 +131,8 @@ bool ArchaeologistAppUI::load_binary(const std::filesystem::path& binary_path) {
     disasm_lines_.clear();
     current_disasm_rva_ = 0;
     has_evolution_report_ = false;
+    diff_overlay_on_graph_ = false;
+    selected_evo_class_name_.clear();
 
     for (const auto& c : session_.model.classes) {
         if (c.domain == ClassDomain::Application && !c.fields.empty()) {
@@ -174,13 +176,48 @@ bool ArchaeologistAppUI::compare_with_binary(const std::filesystem::path& update
     }
     evolution_report_ = BinaryEvolutionDiffer::compare(session_, diff_session_);
     has_evolution_report_ = true;
+    diff_overlay_on_graph_ = true;
+    diff_graph_.reset_for_session(diff_session_);
+    diff_selected_class_key_.clear();
+    selected_evo_class_name_.clear();
+
+    for (const auto& cd : evolution_report_.class_diffs) {
+        if (cd.kind == DiffChangeKind::Modified && cd.is_abi_breaking && !cd.new_key.empty()) {
+            diff_selected_class_key_ = cd.new_key;
+            selected_evo_class_name_ = cd.class_name;
+            break;
+        }
+    }
+    if (diff_selected_class_key_.empty() && !diff_session_.model.classes.empty()) {
+        diff_selected_class_key_ = diff_session_.model.classes.front().key;
+    }
+
     inspector_tab_request_ = 5; // Focus Binary Evolution tab
     status_banner_ = "Evolution Diff: " + evolution_report_.baseline_binary + " -> " +
-                     evolution_report_.updated_binary + " (" +
-                     std::to_string(evolution_report_.classes_added) + " added, " +
+                     evolution_report_.updated_binary + " (+" +
+                     std::to_string(evolution_report_.classes_added) + " added, ~" +
                      std::to_string(evolution_report_.classes_modified) + " modified, " +
                      std::to_string(evolution_report_.abi_breaking_classes) + " ABI-breaking)";
     session_.log("[Evolution] " + status_banner_);
+    return true;
+}
+
+bool ArchaeologistAppUI::analyze_ecosystem_directory(const std::filesystem::path& dir_path) {
+    const auto mods = EcosystemAnalyzer::discover_modules_in_directory(dir_path);
+    if (mods.empty()) {
+        status_banner_ = "No PE binaries (.exe/.dll/.sys) found in " + dir_path.string();
+        return false;
+    }
+    std::string err;
+    if (!EcosystemAnalyzer::analyze_modules(mods, ecosystem_report_, &err)) {
+        status_banner_ = "Ecosystem error: " + err;
+        return false;
+    }
+    has_ecosystem_report_ = true;
+    inspector_tab_request_ = 6; // Focus Ecosystem tab
+    status_banner_ = "Ecosystem Graph: Analyzed " + std::to_string(ecosystem_report_.modules.size()) +
+                     " modules and mapped " + std::to_string(ecosystem_report_.links.size()) + " cross-binary bindings";
+    session_.log("[Ecosystem] " + status_banner_);
     return true;
 }
 
@@ -322,10 +359,32 @@ void ArchaeologistAppUI::render_frame() {
     ImGui::End();
 
     ImGui::Begin("Subsystem & Class Architecture Graph");
+    if (has_evolution_report_) {
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.98f, 0.65f, 0.22f, 1.0f));
+        ImGui::Checkbox("Visual Evolution Diff Overlay (v1 -> v2)", &diff_overlay_on_graph_);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.62f, 1.0f), "+%u New", evolution_report_.classes_added);
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.98f, 0.62f, 0.24f, 1.0f), "| %u ABI Breaks", evolution_report_.abi_breaking_classes);
+    }
     GraphNavigationAction nav_action;
-    if (graph_.draw(session_, selected_class_key_, mono_font_, &nav_action)) {
-        disasm_lines_.clear();
-        current_disasm_rva_ = 0;
+    if (has_evolution_report_ && diff_overlay_on_graph_) {
+        if (diff_graph_.draw(diff_session_, diff_selected_class_key_, mono_font_, &nav_action, &evolution_report_)) {
+            for (const auto& cd : evolution_report_.class_diffs) {
+                if (cd.new_key == diff_selected_class_key_) {
+                    selected_evo_class_name_ = cd.class_name;
+                    if (!cd.old_key.empty()) selected_class_key_ = cd.old_key;
+                    break;
+                }
+            }
+            inspector_tab_request_ = 5;
+        }
+    } else {
+        if (graph_.draw(session_, selected_class_key_, mono_font_, &nav_action)) {
+            disasm_lines_.clear();
+            current_disasm_rva_ = 0;
+        }
     }
     if (nav_action.jump_to_asm && nav_action.target_func_rva != 0) {
         jump_to_function_asm(nav_action.target_func_rva, nav_action.label);
@@ -399,6 +458,12 @@ void ArchaeologistAppUI::draw_toolbar() {
 
     if (ImGui::Button("Security Surface")) {
         inspector_tab_request_ = 4;
+    }
+    ImGui::SameLine();
+
+    if (ImGui::Button("Ecosystem Folder...")) {
+        auto dir = pick_folder_dialog(L"Select Folder Containing Multi-Module PE Ecosystem (.exe/.dll/.sys)");
+        if (!dir.empty()) analyze_ecosystem_directory(dir);
     }
     ImGui::SameLine();
 
@@ -935,6 +1000,9 @@ void ArchaeologistAppUI::draw_inspector_panel() {
                 for (const auto& r : fn_info->reasons) {
                     ImGui::BulletText("Why: %s", r.c_str());
                 }
+                ImGui::TextDisabled("CFG: %u Basic Block(s), %u Edge(s), Cyclomatic Complexity=%u, Loop(s)=%u",
+                                    fn_info->basic_block_count, fn_info->cfg_edge_count,
+                                    fn_info->cyclomatic_complexity, fn_info->loop_backedge_count);
                 ImGui::TextDisabled("Callers: %zu  |  Callees: %zu  |  Strings: %zu  |  Globals: %zu",
                                     fn_info->caller_rvas.size(), fn_info->callee_rvas.size(),
                                     fn_info->string_rvas.size(), fn_info->global_rvas.size());
@@ -979,6 +1047,14 @@ void ArchaeologistAppUI::draw_inspector_panel() {
         if (ImGui::BeginTabItem("Binary Evolution", nullptr, evo_flags)) {
             if (inspector_tab_request_ == 5) inspector_tab_request_ = -1;
             draw_binary_evolution_tab();
+            ImGui::EndTabItem();
+        }
+
+        // TAB 7: Multi-Module Ecosystem Graph
+        ImGuiTabItemFlags eco_flags = (inspector_tab_request_ == 6) ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem("Ecosystem", nullptr, eco_flags)) {
+            if (inspector_tab_request_ == 6) inspector_tab_request_ = -1;
+            draw_ecosystem_tab();
             ImGui::EndTabItem();
         }
 
@@ -1156,15 +1232,19 @@ void ArchaeologistAppUI::draw_binary_evolution_tab() {
     const auto sample_v2 = find_sample_v2_dll_path();
     if (!sample_v2.empty()) {
         ImGui::SameLine();
-        if (ImGui::Button("Demo: Diff SampleGameEngine v1 -> v2")) {
+        if (ImGui::Button("Demo: Diff SampleEngine v1 -> v2")) {
             compare_with_binary(sample_v2);
         }
+    }
+    if (has_evolution_report_) {
+        ImGui::SameLine();
+        ImGui::Checkbox("Split v1/v2 .hpp", &side_by_side_header_diff_);
     }
 
     if (!has_evolution_report_) {
         ImGui::Spacing();
-        ImGui::TextDisabled("Compare the loaded baseline binary against an updated release to inspect ABI drift,");
-        ImGui::TextDisabled("modified class layouts, changed VTables, function dependency shifts, and new capabilities.");
+        ImGui::TextDisabled("Compare the loaded baseline binary against an updated release to visualize ABI drift,");
+        ImGui::TextDisabled("SDK/modding migration impact, side-by-side C++20 header diffs, and CFG function evolution.");
         return;
     }
 
@@ -1177,33 +1257,121 @@ void ArchaeologistAppUI::draw_binary_evolution_tab() {
                        rep.baseline_binary.c_str(), rep.updated_binary.c_str());
     ImGui::BulletText("Classes: +%u Added  |  ~%u Modified  |  -%u Removed  |  %u Unchanged",
                       rep.classes_added, rep.classes_modified, rep.classes_removed, rep.classes_unchanged);
-    ImGui::BulletText("ABI Compatibility: %u ABI-breaking class(es)  |  %u modified VTable(s)",
-                      rep.abi_breaking_classes, rep.vtables_modified);
+    ImGui::BulletText("ABI & Modding Impact: %u ABI-breaking class(es)  |  %u modified VTable(s)  |  %u /GR- CFG-paired",
+                      rep.abi_breaking_classes, rep.vtables_modified, rep.nortti_cfg_matched_classes);
     ImGui::BulletText("Functions: +%u New  |  ~%u Modified  |  -%u Removed",
                       rep.functions_added, rep.functions_modified, rep.functions_removed);
 
+    // Focused C++20 Header Diff & Migration Impact for Selected Modified/Added Class
+    const ClassEvolutionDiff* focused_cd = nullptr;
+    for (const auto& cd : rep.class_diffs) {
+        if (cd.kind == DiffChangeKind::Unchanged) continue;
+        if (!selected_evo_class_name_.empty() && cd.class_name == selected_evo_class_name_) {
+            focused_cd = &cd;
+            break;
+        }
+    }
+    if (!focused_cd) {
+        for (const auto& cd : rep.class_diffs) {
+            if (cd.kind != DiffChangeKind::Unchanged) {
+                focused_cd = &cd;
+                break;
+            }
+        }
+    }
+
+    if (focused_cd) {
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.98f, 0.68f, 0.28f, 1.0f),
+                           "Selected Class C++20 Layout Diff & Migration Impact: %s",
+                           focused_cd->class_name.c_str());
+        for (const auto& ma : focused_cd->migration_advisories) {
+            ImGui::TextColored(ImVec4(0.95f, 0.80f, 0.42f, 1.0f), "  * %s", ma.c_str());
+        }
+        for (const auto& rd : focused_cd->relation_deltas) {
+            ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.65f, 1.0f), "  %s", rd.c_str());
+        }
+
+        if (mono_font_) ImGui::PushFont(mono_font_);
+        if (side_by_side_header_diff_) {
+            if (ImGui::BeginTable("##SplitHdrDiff", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
+                ImGui::TableSetupColumn(("Version A (" + rep.baseline_binary + ")").c_str(), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(("Version B (" + rep.updated_binary + ")").c_str(), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::BeginChild("##OldHdrPane", ImVec2(0.0f, 210.0f), true);
+                ImGui::TextUnformatted(focused_cd->old_header_code.empty() ? "// (Class absent in Version A)" : focused_cd->old_header_code.c_str());
+                ImGui::EndChild();
+                ImGui::TableSetColumnIndex(1);
+                ImGui::BeginChild("##NewHdrPane", ImVec2(0.0f, 210.0f), true);
+                ImGui::TextUnformatted(focused_cd->new_header_code.empty() ? "// (Class removed in Version B)" : focused_cd->new_header_code.c_str());
+                ImGui::EndChild();
+                ImGui::EndTable();
+            }
+        } else if (!focused_cd->header_diff_lines.empty()) {
+            ImGui::BeginChild("##UnifiedHdrDiff", ImVec2(0.0f, 215.0f), true);
+            const auto& dlines = focused_cd->header_diff_lines;
+            bool skipped_gap = false;
+            for (size_t li = 0; li < dlines.size(); ++li) {
+                const auto& dl = dlines[li];
+                bool near_change = (dl.op != ' ') || (li == 0) || (dl.text.starts_with("class ")) || (dl.text == "};");
+                if (!near_change) {
+                    for (size_t k = (li > 2 ? li - 2 : 0); k <= std::min(dlines.size() - 1, li + 2); ++k) {
+                        if (dlines[k].op != ' ') { near_change = true; break; }
+                    }
+                }
+                if (!near_change) {
+                    if (!skipped_gap) {
+                        ImGui::TextDisabled("  ...");
+                        skipped_gap = true;
+                    }
+                    continue;
+                }
+                skipped_gap = false;
+                if (dl.op == '+') {
+                    ImGui::TextColored(ImVec4(0.38f, 0.94f, 0.58f, 1.0f), "+ %s", dl.text.c_str());
+                } else if (dl.op == '-') {
+                    ImGui::TextColored(ImVec4(0.98f, 0.44f, 0.40f, 1.0f), "- %s", dl.text.c_str());
+                } else {
+                    ImGui::TextDisabled("  %s", dl.text.c_str());
+                }
+            }
+            ImGui::EndChild();
+        }
+        if (mono_font_) ImGui::PopFont();
+    }
+
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.32f, 1.0f), "1. Structural Class & ABI Layout Drift");
+    ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.32f, 1.0f), "1. All Changed Classes (Click to inspect C++20 Header Diff)");
     for (const auto& cd : rep.class_diffs) {
         if (cd.kind == DiffChangeKind::Unchanged) continue;
         const ImVec4 col = cd.kind == DiffChangeKind::Added ? ImVec4(0.42f, 0.90f, 0.62f, 1.0f)
                          : cd.kind == DiffChangeKind::Removed ? ImVec4(0.95f, 0.42f, 0.38f, 1.0f)
                          : (cd.is_abi_breaking ? ImVec4(0.98f, 0.58f, 0.25f, 1.0f) : ImVec4(0.55f, 0.82f, 1.0f, 1.0f));
-        const char* tag = cd.kind == DiffChangeKind::Added ? "[ADDED]"
-                        : cd.kind == DiffChangeKind::Removed ? "[REMOVED]"
-                        : (cd.is_abi_breaking ? "[ABI BREAK]" : "[MODIFIED]");
-        ImGui::TextColored(col, "%s %s  (sizeof 0x%X -> 0x%X | VTable %u -> %u slots)",
-                           tag, cd.class_name.c_str(), cd.old_sizeof, cd.new_sizeof,
-                           cd.old_vtable_slots, cd.new_vtable_slots);
-        for (const auto& br : cd.breaking_reasons) ImGui::BulletText("%s", br.c_str());
-        for (const auto& fd : cd.field_deltas)     ImGui::BulletText("%s", fd.summary.c_str());
-        for (const auto& rd : cd.relation_deltas)  ImGui::BulletText("%s", rd.c_str());
+        const char* tag = cd.kind == DiffChangeKind::Added ? "[+ADDED]"
+                        : cd.kind == DiffChangeKind::Removed ? "[-REMOVED]"
+                        : (cd.is_abi_breaking ? "[ABI BREAK]" : "[~MODIFIED]");
+
+        char row_lbl[256];
+        std::snprintf(row_lbl, sizeof(row_lbl), "%s %s  (sizeof 0x%X -> 0x%X | VT %u -> %u)##evo_%s",
+                      tag, cd.class_name.c_str(), cd.old_sizeof, cd.new_sizeof,
+                      cd.old_vtable_slots, cd.new_vtable_slots, cd.class_name.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, col);
+        if (ImGui::Selectable(row_lbl, selected_evo_class_name_ == cd.class_name)) {
+            selected_evo_class_name_ = cd.class_name;
+            if (!cd.new_key.empty()) diff_selected_class_key_ = cd.new_key;
+        }
+        ImGui::PopStyleColor();
+        for (const auto& fd : cd.field_deltas)    ImGui::BulletText("%s", fd.summary.c_str());
+        for (const auto& rd : cd.relation_deltas) ImGui::BulletText("%s", rd.c_str());
         ImGui::Spacing();
     }
 
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "2. Function Implementation & Dependency Deltas");
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f), "2. Function CFG & Dependency Evolution");
     for (const auto& fd : rep.function_diffs) {
         ImGui::TextColored(ImVec4(0.85f, 0.90f, 0.98f, 1.0f), "%s  (0x%X -> 0x%X)",
                            fd.semantic_id.c_str(), fd.old_rva, fd.new_rva);
@@ -1223,6 +1391,54 @@ void ArchaeologistAppUI::draw_binary_evolution_tab() {
         for (const auto& c : rep.security_deltas.capability_changes) ImGui::BulletText("%s", c.c_str());
     }
 
+    ImGui::EndChild();
+}
+
+void ArchaeologistAppUI::draw_ecosystem_tab() {
+    if (ImGui::Button("Analyze Ecosystem Directory (.exe + .dll + .sys)...")) {
+        auto dir = pick_folder_dialog(L"Select Folder Containing Multi-Module PE Ecosystem");
+        if (!dir.empty()) analyze_ecosystem_directory(dir);
+    }
+
+    if (!has_ecosystem_report_) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Load a multi-binary application directory to map cross-module PE import/export bindings,");
+        ImGui::TextDisabled("\\DosDevices\\ symbolic links, and user-mode DeviceIoControl -> kernel .sys IOCTL handlers.");
+        return;
+    }
+
+    ImGui::Separator();
+    ImGui::BeginChild("##EcoScroll", ImVec2(0.0f, 0.0f), false);
+    ImGui::TextColored(ImVec4(0.45f, 0.82f, 1.0f, 1.0f),
+                       "1. Ecosystem Modules (%zu binaries)", ecosystem_report_.modules.size());
+    if (ImGui::BeginTable("##EcoModTbl", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
+        ImGui::TableSetupColumn("Module", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Classes", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("Exports", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableSetupColumn("IOCTLs", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+        ImGui::TableHeadersRow();
+        for (const auto& m : ecosystem_report_.modules) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(m.file_name.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::TextDisabled("%s", format_binary_role(m.role).c_str());
+            ImGui::TableSetColumnIndex(2); ImGui::Text("%u", m.app_classes);
+            ImGui::TableSetColumnIndex(3); ImGui::Text("%u", m.exports);
+            ImGui::TableSetColumnIndex(4); ImGui::Text("%u", m.ioctls);
+        }
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.62f, 1.0f),
+                       "2. RVA-Cited Cross-Binary Bindings (%zu links)", ecosystem_report_.links.size());
+    for (const auto& l : ecosystem_report_.links) {
+        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1.0f), "[%s] %s -> %s (%s)",
+                           format_cross_module_link_kind(l.kind).c_str(),
+                           l.from_module.c_str(), l.to_module.c_str(), l.artifact_name.c_str());
+        ImGui::BulletText("%s", l.evidence.c_str());
+    }
     ImGui::EndChild();
 }
 

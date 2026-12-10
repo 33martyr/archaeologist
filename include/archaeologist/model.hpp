@@ -203,6 +203,15 @@ struct AnalyzedFunction {
     std::vector<uint32_t> caller_rvas;
     std::vector<uint32_t> string_rvas;
     std::vector<uint32_t> global_rvas;
+
+    // Control-Flow Graph (CFG) & RVA-Invariant Structural Fingerprint
+    uint32_t basic_block_count = 1;
+    uint32_t cfg_edge_count = 0;
+    uint32_t cyclomatic_complexity = 1;
+    uint32_t loop_backedge_count = 0;
+    uint64_t cfg_topology_hash = 0;
+    std::vector<uint32_t> mnemonic_trigrams;
+    std::vector<int32_t> accessed_disps;
 };
 
 // Architectural / Subsystem edge between two classes

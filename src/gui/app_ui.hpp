@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
 #include "class_graph_canvas.hpp"
@@ -21,6 +22,7 @@ public:
 
     bool load_binary(const std::filesystem::path& binary_path);
     bool compare_with_binary(const std::filesystem::path& updated_binary_path);
+    bool analyze_ecosystem_directory(const std::filesystem::path& dir_path);
     bool attach_pdb(const std::filesystem::path& pdb_path, bool enrich = true);
     bool import_ida_json(const std::filesystem::path& json_path);
     bool export_to_directory(const std::filesystem::path& out_dir);
@@ -33,6 +35,7 @@ private:
     void draw_inspector_panel();
     void draw_security_surface_tab();
     void draw_binary_evolution_tab();
+    void draw_ecosystem_tab();
     void draw_console_panel();
 
     std::filesystem::path open_file_dialog(const wchar_t* filter, const wchar_t* title);
@@ -66,9 +69,17 @@ private:
     std::vector<DisasmLine> disasm_lines_;
 
     bool has_evolution_report_ = false;
+    bool diff_overlay_on_graph_ = false;
+    bool side_by_side_header_diff_ = false;
     AnalysisPipeline diff_pipeline_;
     AnalysisSession diff_session_;
+    ClassGraphCanvas diff_graph_;
+    std::string diff_selected_class_key_;
+    std::string selected_evo_class_name_;
     BinaryEvolutionReport evolution_report_;
+
+    bool has_ecosystem_report_ = false;
+    EcosystemReport ecosystem_report_;
 };
 
 } // namespace archaeologist::gui

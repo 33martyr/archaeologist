@@ -1,5 +1,6 @@
 #pragma once
 
+#include "archaeologist/binary_evolution_differ.hpp"
 #include "archaeologist/model.hpp"
 
 #include <imgui.h>
@@ -39,7 +40,8 @@ public:
         AnalysisSession& session,
         std::string& selected_class_key,
         ImFont* mono_font,
-        GraphNavigationAction* out_nav = nullptr);
+        GraphNavigationAction* out_nav = nullptr,
+        const BinaryEvolutionReport* evo_overlay = nullptr);
 
 private:
     bool is_class_visible_domain(const ReconstructedClass& cls) const;

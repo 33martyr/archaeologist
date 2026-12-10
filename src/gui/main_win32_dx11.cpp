@@ -253,6 +253,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
     app_ui.initialize(hwnd, ui_font, mono_font);
 
     std::filesystem::path demo_capture_dir;
+    std::filesystem::path demo_evo_v2_path;
+    std::filesystem::path demo_evo_out_png;
     {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -261,6 +263,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
                 const std::wstring warg = argv[i];
                 if (warg == L"--demo-capture" && i + 1 < argc) {
                     demo_capture_dir = std::filesystem::path(argv[++i]);
+                } else if (warg == L"--demo-evolution" && i + 2 < argc) {
+                    demo_evo_v2_path = std::filesystem::path(argv[++i]);
+                    demo_evo_out_png = std::filesystem::path(argv[++i]);
                 } else if (!warg.starts_with(L"-") && std::filesystem::exists(warg)) {
                     app_ui.handle_dropped_file(std::filesystem::path(warg));
                 }
@@ -268,6 +273,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
             LocalFree(argv);
         }
     }
+    const bool any_auto_capture = !demo_capture_dir.empty() || !demo_evo_out_png.empty();
 
     const char* kDemoFrameNames[4] = {
         "01_architecture_graph.png",
@@ -287,7 +293,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
         }
         if (done) break;
 
-        if (demo_capture_dir.empty() && g_SwapChainOccluded &&
+        if (!any_auto_capture && g_SwapChainOccluded &&
             g_pSwapChain->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED) {
             Sleep(10);
             continue;
@@ -306,6 +312,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
             if (stage >= 4) break;
             if ((demo_frame_counter % 5) == 1) {
                 app_ui.apply_demo_stage(stage);
+            }
+        } else if (!demo_evo_out_png.empty()) {
+            if (demo_frame_counter == 2 && !demo_evo_v2_path.empty() && std::filesystem::exists(demo_evo_v2_path)) {
+                app_ui.compare_with_binary(demo_evo_v2_path);
+            }
+            if (demo_frame_counter >= 8) {
+                break;
             }
         }
 
@@ -327,9 +340,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR /*lpCmdLine*/, int) {
                 SaveBackBufferToPng(demo_capture_dir / kDemoFrameNames[stage]);
             }
             ++demo_frame_counter;
+        } else if (!demo_evo_out_png.empty()) {
+            if (demo_frame_counter == 7) {
+                SaveBackBufferToPng(demo_evo_out_png);
+            }
+            ++demo_frame_counter;
         }
 
-        HRESULT hr = g_pSwapChain->Present(demo_capture_dir.empty() ? 1 : 0, 0);
+        HRESULT hr = g_pSwapChain->Present(any_auto_capture ? 0 : 1, 0);
         g_SwapChainOccluded = (hr == DXGI_STATUS_OCCLUDED);
     }
 

@@ -1,0 +1,87 @@
+{
+  "cross_module_links": [
+    {
+      "artifact": "BootSampleEngine",
+      "evidence": "SampleGameClient.exe (0x13B9) imports SampleGameEngine.dll!BootSampleEngine @ export RVA 0x132A",
+      "from_module": "SampleGameClient.exe",
+      "from_rva": "0x13B9",
+      "kind": "PE Import -> Export",
+      "target_subsystem": "",
+      "to_module": "SampleGameEngine.dll",
+      "to_rva": "0x132A"
+    },
+    {
+      "artifact": "DestroySampleEntity",
+      "evidence": "SampleGameClient.exe (0x144B) imports SampleGameEngine.dll!DestroySampleEntity @ export RVA 0x10FA",
+      "from_module": "SampleGameClient.exe",
+      "from_rva": "0x144B",
+      "kind": "PE Import -> Export",
+      "target_subsystem": "",
+      "to_module": "SampleGameEngine.dll",
+      "to_rva": "0x10FA"
+    },
+    {
+      "artifact": "\\\\.\\SampleGuardDrv",
+      "evidence": "SampleGameClient.exe references Win32 device path \"\\\\.\\SampleGuardDrv\" (@ 0x6BB0) exposed by kernel driver SampleMockDriver.sys",
+      "from_module": "SampleGameClient.exe",
+      "from_rva": "0x13A0",
+      "kind": "User -> Kernel Device Symlink",
+      "target_subsystem": "DriverEntry / Symbolic Link",
+      "to_module": "SampleMockDriver.sys",
+      "to_rva": "0x5000"
+    },
+    {
+      "artifact": "IOCTL 0x80006004 (METHOD_BUFFERED)",
+      "evidence": "SampleGameClient.exe dispatches DeviceIoControl(0x80006004) @ RVA 0x1435 -> handled by SampleMockDriver.sys IRP_MJ_DEVICE_CONTROL @ RVA 0x6030 (cmp @ 0x6038)",
+      "from_module": "SampleGameClient.exe",
+      "from_rva": "0x1435",
+      "kind": "User DeviceIoControl -> Driver IOCTL",
+      "target_subsystem": "IRP_MJ_DEVICE_CONTROL",
+      "to_module": "SampleMockDriver.sys",
+      "to_rva": "0x6030"
+    }
+  ],
+  "external_system_dependencies": [
+    "KERNEL32.dll",
+    "VCRUNTIME140.dll",
+    "VCRUNTIME140_1.dll",
+    "api-ms-win-crt-heap-l1-1-0.dll",
+    "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-math-l1-1-0.dll",
+    "api-ms-win-crt-runtime-l1-1-0.dll",
+    "api-ms-win-crt-stdio-l1-1-0.dll"
+  ],
+  "modules": [
+    {
+      "app_classes": 0,
+      "arch": "x64",
+      "exports": 0,
+      "file_name": "SampleGameClient.exe",
+      "functions": 84,
+      "imports": 44,
+      "ioctls": 0,
+      "role": "User-Mode PE Application / Library"
+    },
+    {
+      "app_classes": 15,
+      "arch": "x64",
+      "exports": 4,
+      "file_name": "SampleGameEngine.dll",
+      "functions": 139,
+      "imports": 34,
+      "ioctls": 0,
+      "role": "User-Mode PE Application / Library"
+    },
+    {
+      "app_classes": 0,
+      "arch": "x64",
+      "exports": 1,
+      "file_name": "SampleMockDriver.sys",
+      "functions": 3,
+      "imports": 0,
+      "ioctls": 2,
+      "role": "Windows Kernel Driver (WDM)"
+    }
+  ],
+  "schema": "abi_archaeologist_ecosystem_v1"
+}
