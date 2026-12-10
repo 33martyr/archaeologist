@@ -119,8 +119,10 @@ add_library(archaeologist_core STATIC
     src/core/ida_importer.cpp
     src/core/project_exporter.cpp
     src/core/benchmark_engine.cpp
+    src/core/cfg_analyzer.cpp
     src/core/security_surface.cpp
     src/core/binary_evolution_differ.cpp
+    src/core/ecosystem_analyzer.cpp
     src/core/patch_lab.cpp
     src/core/pipeline.cpp
 )
@@ -250,6 +252,13 @@ add_custom_command(TARGET SampleGameEngine_v2 POST_BUILD
 
 set(SECURITY_FIXTURE_TARGETS SampleGameEngine_v2)
 if(MSVC)
+    add_corpus_dll(Corpus_NoRTTI_v2  "/O2;/Ob2;/GR-;/Zi;-DCORPUS_V2_EVOLUTION=1" "/DEBUG;/INCREMENTAL:NO;/OPT:REF;/OPT:ICF")
+
+    add_executable(SampleGameClient samples/sample_engine/sample_client.cpp)
+    target_link_libraries(SampleGameClient PRIVATE SampleGameEngine)
+    target_compile_options(SampleGameClient PRIVATE /O2 /Ob0 /Zi)
+    target_link_options(SampleGameClient PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+
     add_library(SampleMockDriver SHARED samples/mock_driver/mock_driver.cpp)
     set_target_properties(SampleMockDriver PROPERTIES SUFFIX ".sys")
     target_compile_options(SampleMockDriver PRIVATE /GS- /O2 /Ob0 /Zl)
@@ -260,7 +269,7 @@ if(MSVC)
     target_link_options(SampleNativeUserNT PRIVATE /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:NativeProcessStartup /OPT:NOREF)
     target_link_libraries(SampleNativeUserNT PRIVATE ntdll)
 
-    list(APPEND SECURITY_FIXTURE_TARGETS SampleMockDriver SampleNativeUserNT)
+    list(APPEND SECURITY_FIXTURE_TARGETS Corpus_NoRTTI_v2 SampleGameClient SampleMockDriver SampleNativeUserNT)
 endif()
 
 # 9. Automated End-to-End Test Suite

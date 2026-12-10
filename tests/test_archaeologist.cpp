@@ -1,6 +1,8 @@
 #include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/cfg_analyzer.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
+#include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/intelligence_analyzer.hpp"
 #include "archaeologist/patch_lab.hpp"
@@ -412,6 +414,102 @@ int main(int argc, char** argv) {
         const std::string restored_sha = archaeologist::ControlledPatchLab::compute_file_sha256_hex(restored_dll, &err);
         CHECK_MSG(restored_sha == manifest.original_sha256,
                   "Restored binary SHA-256 must match original binary byte-for-byte!");
+    }
+
+    // =========================================================================
+    // 4. v3.1 BASIC-BLOCK CFG, /GR- STRIPPED EVOLUTION & MULTI-MODULE ECOSYSTEM
+    // =========================================================================
+    // 4A. Verify Basic-Block CFG & Address-Invariant Structural Fingerprinting
+    bool saw_multiblock_cfg = false;
+    for (const auto& fn : session.model.functions) {
+        CHECK(fn.basic_block_count >= 1);
+        CHECK(fn.cyclomatic_complexity >= 1);
+        CHECK(fn.cfg_topology_hash != 0);
+        CHECK(archaeologist::CFGAnalyzer::compute_function_similarity(fn, fn) >= 0.999);
+        if (fn.basic_block_count >= 3 && fn.cyclomatic_complexity >= 2) {
+            saw_multiblock_cfg = true;
+        }
+    }
+    CHECK_MSG(saw_multiblock_cfg, "Expected multi-block branching functions with Cyclomatic Complexity >= 2");
+
+    // 4B. Verify LCS Header Diffs & SDK/Modding Migration Advisories on SampleGameEngine v1 -> v2
+    {
+        archaeologist::AnalysisPipeline p2;
+        archaeologist::AnalysisSession s2;
+        archaeologist::PipelineOptions o2;
+        o2.binary_path = stripped_v2_dll;
+        CHECK_MSG(p2.run(o2, s2, &err), err);
+        const auto evo = archaeologist::BinaryEvolutionDiffer::compare(session, s2);
+        bool saw_hdr_diff_and_migration = false;
+        for (const auto& cd : evo.class_diffs) {
+            if (cd.class_name == "Engine::CEntityManager") {
+                CHECK(!cd.migration_advisories.empty());
+                CHECK(!cd.header_diff_lines.empty());
+                saw_hdr_diff_and_migration = true;
+            }
+        }
+        CHECK_MSG(saw_hdr_diff_and_migration, "Expected LCS header diff & migration advisories on CEntityManager");
+    }
+
+    // 4C. Verify CFG-Backed Evolution Diff across Stripped `/GR-` (No-RTTI) Binaries!
+    {
+        const auto nortti_v1 = bin_dir / "corpus" / "stripped" / "Corpus_NoRTTI.dll";
+        const auto nortti_v2 = bin_dir / "corpus" / "stripped" / "Corpus_NoRTTI_v2.dll";
+        CHECK_MSG(std::filesystem::exists(nortti_v1), nortti_v1.string());
+        CHECK_MSG(std::filesystem::exists(nortti_v2), nortti_v2.string());
+        if (std::filesystem::exists(nortti_v1) && std::filesystem::exists(nortti_v2)) {
+            archaeologist::AnalysisPipeline np1, np2;
+            archaeologist::AnalysisSession ns1, ns2;
+            archaeologist::PipelineOptions no1, no2;
+            no1.binary_path = nortti_v1;
+            no2.binary_path = nortti_v2;
+            CHECK_MSG(np1.run(no1, ns1, &err), err);
+            CHECK_MSG(np2.run(no2, ns2, &err), err);
+
+            const auto nevo = archaeologist::BinaryEvolutionDiffer::compare(ns1, ns2);
+            CHECK_MSG(nevo.nortti_cfg_matched_classes >= 4,
+                      "Expected >=4 stripped /GR- AnonClass instances paired across versions via CFG+VTable similarity!");
+            CHECK_MSG(nevo.classes_modified >= 1 && nevo.abi_breaking_classes >= 1,
+                      "Expected modified /GR- CAudioBus AnonClass sizeof 0x18->0x20 ABI break detected without RTTI!");
+        }
+    }
+
+    // 4D. Verify Multi-Module Ecosystem Graph (`SampleGameClient.exe` -> `SampleGameEngine.dll` + `SampleMockDriver.sys`)
+    {
+        const auto client_exe = bin_dir / "SampleGameClient.exe";
+        const auto engine_dll = bin_dir / "SampleGameEngine.dll";
+        const auto driver_sys = bin_dir / "SampleMockDriver.sys";
+        CHECK_MSG(std::filesystem::exists(client_exe), client_exe.string());
+        if (std::filesystem::exists(client_exe) && std::filesystem::exists(engine_dll) && std::filesystem::exists(driver_sys)) {
+            archaeologist::EcosystemReport eco;
+            CHECK_MSG(archaeologist::EcosystemAnalyzer::analyze_modules(
+                          {client_exe, engine_dll, driver_sys}, eco, &err),
+                      err);
+            CHECK(eco.modules.size() == 3);
+
+            bool saw_pe_import_export = false;
+            bool saw_dev_symlink_link = false;
+            bool saw_user_to_kernel_ioctl = false;
+            for (const auto& l : eco.links) {
+                if (l.kind == archaeologist::CrossModuleLinkKind::ImportExportSymbol &&
+                    l.from_module == "SampleGameClient.exe" && l.to_module == "SampleGameEngine.dll" &&
+                    l.artifact_name == "BootSampleEngine") {
+                    saw_pe_import_export = true;
+                }
+                if (l.kind == archaeologist::CrossModuleLinkKind::UserToKernelDeviceLink &&
+                    l.from_module == "SampleGameClient.exe" && l.to_module == "SampleMockDriver.sys") {
+                    saw_dev_symlink_link = true;
+                }
+                if (l.kind == archaeologist::CrossModuleLinkKind::UserToKernelIoctl &&
+                    l.from_module == "SampleGameClient.exe" && l.to_module == "SampleMockDriver.sys" &&
+                    l.artifact_name.find("0x80006004") != std::string::npos) {
+                    saw_user_to_kernel_ioctl = true;
+                }
+            }
+            CHECK_MSG(saw_pe_import_export, "Expected SampleGameClient.exe -> SampleGameEngine.dll!BootSampleEngine link");
+            CHECK_MSG(saw_dev_symlink_link, "Expected SampleGameClient.exe \\\\.\\SampleGuardDrv -> SampleMockDriver.sys link");
+            CHECK_MSG(saw_user_to_kernel_ioctl, "Expected SampleGameClient.exe DeviceIoControl(0x80006004) -> SampleMockDriver.sys handler link");
+        }
     }
 
     if (g_failures == 0) {

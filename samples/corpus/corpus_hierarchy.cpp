@@ -86,18 +86,30 @@ private:
 class CAudioBus {
 public:
     explicit CAudioBus(uint32_t channelId)
+#ifdef CORPUS_V2_EVOLUTION
+        : m_channelId(channelId), m_gainDb(-3.0f), m_muted(false), m_limiterCeiling(-0.5) {}
+#else
         : m_channelId(channelId), m_gainDb(-3.0f), m_muted(false) {}
+#endif
 
     virtual ~CAudioBus() = default;
     virtual uint32_t GetChannelId() const { return m_channelId; } // Byte-identical to CNode::GetChannelOrUid!
     virtual float MixSample(float inSample) {
+#ifdef CORPUS_V2_EVOLUTION
+        const float raw = m_muted ? 0.0f : (inSample * m_gainDb);
+        return raw > static_cast<float>(m_limiterCeiling) ? raw : static_cast<float>(m_limiterCeiling);
+#else
         return m_muted ? 0.0f : (inSample * m_gainDb);
+#endif
     }
 
 private:
     uint32_t m_channelId;
     float    m_gainDb;
     bool     m_muted;
+#ifdef CORPUS_V2_EVOLUTION
+    double   m_limiterCeiling;
+#endif
 };
 
 // 5. Multiple Inheritance with non-zero secondary base offsets & adjustor thunks

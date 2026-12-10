@@ -12,6 +12,12 @@
         "Member at +0x20 changed type: int32_t -> Engine::CTelemetryService*",
         "Added member at +0x28: int32_t field_0x28"
       ],
+      "match_method": "Exact RTTI / Symbol",
+      "match_similarity": 1.0,
+      "migration_advisories": [
+        "Allocation Impact: External callers/mods allocating 0x28 bytes under-allocate by +8 bytes; update SDK sizeof & derived subobject offsets.",
+        "Offset Migration: Candidate `int32_t` field shifted +0x20 -> +0x28 (+8 bytes)."
+      ],
       "new_sizeof": 48,
       "new_vtable_slots": 4,
       "old_sizeof": 40,
@@ -31,6 +37,11 @@
       "field_deltas": [
         "Added member at +0x50: double field_0x50"
       ],
+      "match_method": "Exact RTTI / Symbol",
+      "match_similarity": 1.0,
+      "migration_advisories": [
+        "Allocation Impact: External callers/mods allocating 0x50 bytes under-allocate by +8 bytes; update SDK sizeof & derived subobject offsets."
+      ],
       "new_sizeof": 88,
       "new_vtable_slots": 8,
       "old_sizeof": 80,
@@ -43,6 +54,9 @@
       "change": "added",
       "class_name": "Engine::CTelemetryService",
       "field_deltas": [],
+      "match_method": "Exact RTTI / Symbol",
+      "match_similarity": 1.0,
+      "migration_advisories": [],
       "new_sizeof": 24,
       "new_vtable_slots": 3,
       "old_sizeof": 0,
@@ -59,6 +73,11 @@
       "field_deltas": [
         "Member at +0x10 changed type: float -> uint64_t"
       ],
+      "match_method": "Exact RTTI / Symbol",
+      "match_similarity": 1.0,
+      "migration_advisories": [
+        "VTable Dispatch Impact: Primary virtual table changed (3 -> 4 slots); audit derived class overrides and fixed-index virtual hooks >= slot #3."
+      ],
       "new_sizeof": 24,
       "new_vtable_slots": 4,
       "old_sizeof": 24,
@@ -69,165 +88,220 @@
   "function_diffs": [
     {
       "callee_delta": 2,
+      "cfg_similarity": 0.35250000000000004,
       "change": "modified",
       "evidence": [
-        "Instructions +13 (11 @ 0x1940 -> 24 @ 0x1990)",
+        "CFG: 1 -> 3 BBs (CC 1 -> 2), Instructions +13 (11 @ 0x1940 -> 24 @ 0x1990, CFG similarity 35%)",
         "+2 internal callee dependency delta",
         "New string reference: \"[EntityManager] Initialized world registry v2 + telemetry\""
       ],
+      "new_basic_blocks": 3,
       "new_behavior": "Constructor",
+      "new_cyclomatic": 2,
       "new_insn_count": 24,
       "new_rva": "0x1990",
+      "old_basic_blocks": 1,
       "old_behavior": "Constructor",
+      "old_cyclomatic": 1,
       "old_insn_count": 11,
       "old_rva": "0x1940",
       "semantic_id": "Engine::CEntityManager::Constructor#0"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 0.8026785714285715,
       "change": "modified",
       "evidence": [
-        "Instructions +6 (35 @ 0x23B0 -> 41 @ 0x2580)",
+        "CFG: 5 -> 7 BBs (CC 3 -> 4), Instructions +6 (35 @ 0x23B0 -> 41 @ 0x2580, CFG similarity 80%)",
         "Behavioral role shifted: Bulk State Writer -> Virtual Dispatch / Loop"
       ],
+      "new_basic_blocks": 7,
       "new_behavior": "Virtual Dispatch / Loop",
+      "new_cyclomatic": 4,
       "new_insn_count": 41,
       "new_rva": "0x2580",
+      "old_basic_blocks": 5,
       "old_behavior": "Bulk State Writer",
+      "old_cyclomatic": 3,
       "old_insn_count": 35,
       "old_rva": "0x23B0",
       "semantic_id": "Engine::CEntityManager::vslot#1"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 0.35075757575757577,
       "change": "modified",
       "evidence": [
-        "Instructions +13 (8 @ 0x2460 -> 21 @ 0x2640)",
+        "CFG: 10 -> 5 BBs (CC 1 -> 2), Instructions +13 (8 @ 0x2460 -> 21 @ 0x2640, CFG similarity 35%)",
         "Behavioral role shifted: Field Accessor -> Virtual Dispatch / Loop"
       ],
+      "new_basic_blocks": 5,
       "new_behavior": "Virtual Dispatch / Loop",
+      "new_cyclomatic": 2,
       "new_insn_count": 21,
       "new_rva": "0x2640",
+      "old_basic_blocks": 10,
       "old_behavior": "Field Accessor",
+      "old_cyclomatic": 1,
       "old_insn_count": 8,
       "old_rva": "0x2460",
       "semantic_id": "Engine::CEntityManager::vslot#3"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 0.8746118012422359,
       "change": "modified",
       "evidence": [
-        "Instructions +2 (34 @ 0x19E0 -> 36 @ 0x1A80)"
+        "CFG: 3 -> 3 BBs (CC 1 -> 2), Instructions +2 (34 @ 0x19E0 -> 36 @ 0x1A80, CFG similarity 87%)"
       ],
+      "new_basic_blocks": 3,
       "new_behavior": "Constructor",
+      "new_cyclomatic": 2,
       "new_insn_count": 36,
       "new_rva": "0x1A80",
+      "old_basic_blocks": 3,
       "old_behavior": "Constructor",
+      "old_cyclomatic": 1,
       "old_insn_count": 34,
       "old_rva": "0x19E0",
       "semantic_id": "Engine::CPlayer::Constructor#0"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 0.7431547619047618,
       "change": "modified",
       "evidence": [
-        "Instructions +6 (24 @ 0x2530 -> 30 @ 0x2740)"
+        "CFG: 3 -> 4 BBs (CC 2 -> 3), Instructions +6 (24 @ 0x2530 -> 30 @ 0x2740, CFG similarity 74%)"
       ],
+      "new_basic_blocks": 4,
       "new_behavior": "FP State Mutator",
+      "new_cyclomatic": 3,
       "new_insn_count": 30,
       "new_rva": "0x2740",
+      "old_basic_blocks": 3,
       "old_behavior": "FP State Mutator",
+      "old_cyclomatic": 2,
       "old_insn_count": 24,
       "old_rva": "0x2530",
       "semantic_id": "Engine::CPlayer::vslot#1"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 0.5625,
       "change": "modified",
       "evidence": [
-        "Instructions +10 (9 @ 0x2110 -> 19 @ 0x2220)",
+        "CFG: 10 -> 12 BBs (CC 1 -> 1), Instructions +10 (9 @ 0x2110 -> 19 @ 0x2220, CFG similarity 56%)",
         "Behavioral role shifted: Unknown -> FP State Mutator"
       ],
+      "new_basic_blocks": 12,
       "new_behavior": "FP State Mutator",
+      "new_cyclomatic": 1,
       "new_insn_count": 19,
       "new_rva": "0x2220",
+      "old_basic_blocks": 10,
       "old_behavior": "Unknown",
+      "old_cyclomatic": 1,
       "old_insn_count": 9,
       "old_rva": "0x2110",
       "semantic_id": "Engine::CPlayer::vslot#6"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 1.0,
       "change": "added",
       "evidence": [
-        "New routine @ RVA 0x1D20 (10 insns)"
+        "New routine @ RVA 0x1D20 (10 insns, 1 BBs, CC=1)"
       ],
+      "new_basic_blocks": 1,
       "new_behavior": "Constructor",
+      "new_cyclomatic": 1,
       "new_insn_count": 10,
       "new_rva": "0x1D20",
+      "old_basic_blocks": 1,
       "old_behavior": "",
+      "old_cyclomatic": 1,
       "old_insn_count": 0,
       "old_rva": "0x0",
       "semantic_id": "Engine::CTelemetryService::Constructor#0"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 1.0,
       "change": "added",
       "evidence": [
-        "New routine @ RVA 0x2160 (11 insns)"
+        "New routine @ RVA 0x2160 (11 insns, 3 BBs, CC=2)"
       ],
+      "new_basic_blocks": 3,
       "new_behavior": "Deleting Dtor",
+      "new_cyclomatic": 2,
       "new_insn_count": 11,
       "new_rva": "0x2160",
+      "old_basic_blocks": 1,
       "old_behavior": "",
+      "old_cyclomatic": 1,
       "old_insn_count": 0,
       "old_rva": "0x0",
       "semantic_id": "Engine::CTelemetryService::vslot#0"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 1.0,
       "change": "added",
       "evidence": [
-        "New routine @ RVA 0x2420 (15 insns)"
+        "New routine @ RVA 0x2420 (15 insns, 1 BBs, CC=1)"
       ],
+      "new_basic_blocks": 1,
       "new_behavior": "Bitwise Mix / Hash",
+      "new_cyclomatic": 1,
       "new_insn_count": 15,
       "new_rva": "0x2420",
+      "old_basic_blocks": 1,
       "old_behavior": "",
+      "old_cyclomatic": 1,
       "old_insn_count": 0,
       "old_rva": "0x0",
       "semantic_id": "Engine::CTelemetryService::vslot#1"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 1.0,
       "change": "added",
       "evidence": [
-        "New routine @ RVA 0x2370 (2 insns)"
+        "New routine @ RVA 0x2370 (2 insns, 1 BBs, CC=1)"
       ],
+      "new_basic_blocks": 1,
       "new_behavior": "Field Accessor",
+      "new_cyclomatic": 1,
       "new_insn_count": 2,
       "new_rva": "0x2370",
+      "old_basic_blocks": 1,
       "old_behavior": "",
+      "old_cyclomatic": 1,
       "old_insn_count": 0,
       "old_rva": "0x0",
       "semantic_id": "Engine::CTelemetryService::vslot#2"
     },
     {
       "callee_delta": 0,
+      "cfg_similarity": 1.0,
       "change": "added",
       "evidence": [
-        "New routine @ RVA 0x2470 (6 insns)"
+        "New routine @ RVA 0x2470 (6 insns, 1 BBs, CC=1)"
       ],
+      "new_basic_blocks": 1,
       "new_behavior": "Unknown",
+      "new_cyclomatic": 1,
       "new_insn_count": 6,
       "new_rva": "0x2470",
+      "old_basic_blocks": 1,
       "old_behavior": "",
+      "old_cyclomatic": 1,
       "old_insn_count": 0,
       "old_rva": "0x0",
       "semantic_id": "Engine::CWeaponSystem::vslot#3"
     }
   ],
-  "schema": "abi_archaeologist_evolution_v1",
+  "schema": "abi_archaeologist_evolution_v2",
   "security_deltas": {
     "capability_changes": [
       "+ New capability: [Environment & Telemetry] Reads CPU timestamp counter (high-res timing / anti-debug delta) (Executes RDTSC/RDTSCP @ RVA 0x2431)"
@@ -244,6 +318,7 @@
     "functions_added": 5,
     "functions_modified": 6,
     "functions_removed": 0,
+    "nortti_cfg_matched_classes": 0,
     "vtables_modified": 1
   },
   "updated_binary": "SampleGameEngine_v2_stripped.dll"

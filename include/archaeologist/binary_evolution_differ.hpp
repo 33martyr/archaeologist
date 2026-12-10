@@ -16,6 +16,13 @@ enum class DiffChangeKind {
     Unchanged
 };
 
+struct HeaderDiffLine {
+    char op = ' '; // ' ' unchanged, '-' removed from v1, '+' added in v2
+    uint32_t old_line_num = 0;
+    uint32_t new_line_num = 0;
+    std::string text;
+};
+
 struct FieldEvolutionDelta {
     DiffChangeKind kind = DiffChangeKind::Modified;
     uint32_t old_offset = 0;
@@ -27,9 +34,14 @@ struct FieldEvolutionDelta {
 
 struct ClassEvolutionDiff {
     DiffChangeKind kind = DiffChangeKind::Unchanged;
-    std::string class_name;
+    std::string class_name;       // Display name (or "AnonClass_0xA -> AnonClass_0xB" for /GR-)
+    std::string old_class_name;
+    std::string new_class_name;
     std::string old_key;
     std::string new_key;
+
+    std::string match_method = "Exact RTTI / Symbol";
+    double match_similarity = 1.0;
 
     uint32_t old_sizeof = 0;
     uint32_t new_sizeof = 0;
@@ -40,8 +52,14 @@ struct ClassEvolutionDiff {
 
     bool is_abi_breaking = false;
     std::vector<std::string> breaking_reasons;
+    std::vector<std::string> migration_advisories; // Downstream SDK / modding / preservation impact
     std::vector<FieldEvolutionDelta> field_deltas;
     std::vector<std::string> relation_deltas;
+
+    // Side-by-side & LCS unified C++20 header diff
+    std::string old_header_code;
+    std::string new_header_code;
+    std::vector<HeaderDiffLine> header_diff_lines;
 };
 
 struct FunctionEvolutionDiff {
@@ -51,6 +69,11 @@ struct FunctionEvolutionDiff {
     uint32_t new_rva = 0;
     uint32_t old_insn_count = 0;
     uint32_t new_insn_count = 0;
+    uint32_t old_basic_blocks = 1;
+    uint32_t new_basic_blocks = 1;
+    uint32_t old_cyclomatic = 1;
+    uint32_t new_cyclomatic = 1;
+    double cfg_similarity = 1.0;
     std::string old_behavior;
     std::string new_behavior;
     int32_t callee_delta = 0;
@@ -71,6 +94,7 @@ struct BinaryEvolutionReport {
     uint32_t classes_removed = 0;
     uint32_t classes_modified = 0;
     uint32_t classes_unchanged = 0;
+    uint32_t nortti_cfg_matched_classes = 0;
 
     uint32_t vtables_modified = 0;
     uint32_t abi_breaking_classes = 0;

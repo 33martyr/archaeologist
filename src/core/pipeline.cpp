@@ -1,4 +1,5 @@
 #include "archaeologist/pipeline.hpp"
+#include "archaeologist/cfg_analyzer.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/intelligence_analyzer.hpp"
@@ -47,6 +48,7 @@ bool AnalysisPipeline::run(const PipelineOptions& opts, AnalysisSession& session
     RTTIAnalyzer::analyze(pe_, session);
     DisasmAnalyzer::analyze(pe_, session);
     IntelligenceAnalyzer::analyze(pe_, session);
+    CFGAnalyzer::analyze_all(pe_, session);
     SecuritySurfaceAnalyzer::analyze(pe_, session);
 
     std::filesystem::path pdb_to_use = opts.pdb_path;

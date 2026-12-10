@@ -1,5 +1,6 @@
 #include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
@@ -28,10 +29,13 @@ void print_usage() {
         "Usage:\n"
         "  archaeologist-cli <binary.dll|exe|sys> [options]\n"
         "  archaeologist-cli <v1.dll> --diff <v2.dll> [-o <diff_report_dir>]\n"
+        "  archaeologist-cli --ecosystem <dir> [-o <ecosystem_report_dir>]\n"
         "  archaeologist-cli --benchmark [-o <report_dir>] [--benchmark-real <extra.dll>]\n\n"
         "Options:\n"
-        "  -o, --out <dir|file>      Output folder for project / diff / benchmark reports, or patched PE path\n"
+        "  -o, --out <dir|file>      Output folder for project / diff / ecosystem / benchmark reports\n"
         "  --diff <updated_pe>       Run Architecture-Aware Binary Evolution & ABI Drift comparison (v1 -> v2)\n"
+        "  --ecosystem <dir>         Analyze all PE modules (.exe/.dll/.sys) in <dir> into a cross-binary graph\n"
+        "  --ecosystem-mod <pe>      Add an explicit PE module to multi-module ecosystem analysis (repeatable)\n"
         "  --apply-patch <manifest>  Apply SHA-256-verified .archpatch manifest to <binary> and write to -o <file>\n"
         "  --benchmark               Run multi-regime compiler corpus + calibration + real-world DLL benchmark\n"
         "  --benchmark-real <dll>    Include an additional unfamiliar real-world PE binary in --benchmark\n"
@@ -60,6 +64,8 @@ int main(int argc, char** argv) {
     std::filesystem::path validate_only_pdb;
     std::filesystem::path diff_target_path;
     std::filesystem::path patch_manifest_path;
+    std::filesystem::path ecosystem_dir_path;
+    std::vector<std::filesystem::path> ecosystem_mod_paths;
     std::vector<std::filesystem::path> extra_real_binaries;
     bool run_benchmark = false;
     bool do_export = true;
@@ -75,6 +81,10 @@ int main(int argc, char** argv) {
             extra_real_binaries.emplace_back(argv[++i]);
         } else if (arg == "--diff" && i + 1 < argc) {
             diff_target_path = argv[++i];
+        } else if (arg == "--ecosystem" && i + 1 < argc) {
+            ecosystem_dir_path = argv[++i];
+        } else if (arg == "--ecosystem-mod" && i + 1 < argc) {
+            ecosystem_mod_paths.emplace_back(argv[++i]);
         } else if (arg == "--apply-patch" && i + 1 < argc) {
             patch_manifest_path = argv[++i];
         } else if ((arg == "-o" || arg == "--out") && i + 1 < argc) {
@@ -139,6 +149,31 @@ int main(int argc, char** argv) {
         }
         std::cout << "[Benchmark Saved] " << (report_dir / "benchmark_report.md").string()
                   << " & " << (report_dir / "benchmark_results.json").string() << "\n";
+        return 0;
+    }
+
+    if (!ecosystem_dir_path.empty() || !ecosystem_mod_paths.empty()) {
+        std::vector<std::filesystem::path> mods = ecosystem_mod_paths;
+        if (!ecosystem_dir_path.empty()) {
+            auto discovered = archaeologist::EcosystemAnalyzer::discover_modules_in_directory(ecosystem_dir_path);
+            mods.insert(mods.end(), discovered.begin(), discovered.end());
+        }
+        archaeologist::EcosystemReport eco_rep;
+        std::string err;
+        if (!archaeologist::EcosystemAnalyzer::analyze_modules(mods, eco_rep, &err)) {
+            std::cerr << "Ecosystem analysis failed: " << err << "\n";
+            return 2;
+        }
+        std::cout << archaeologist::EcosystemAnalyzer::format_markdown_report(eco_rep) << "\n";
+        if (do_export) {
+            const auto eco_out = out_dir.empty() ? std::filesystem::path("EcosystemGraph") : out_dir;
+            if (!archaeologist::EcosystemAnalyzer::write_reports(eco_rep, eco_out, &err)) {
+                std::cerr << "Failed writing ecosystem reports: " << err << "\n";
+                return 4;
+            }
+            std::cout << "[Ecosystem Graph Saved] " << (eco_out / "ecosystem_report.md").string()
+                      << " & " << (eco_out / "ecosystem_graph.json").string() << "\n";
+        }
         return 0;
     }
 
