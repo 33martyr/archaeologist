@@ -2,27 +2,21 @@
   "cross_module_links": [
     {
       "artifact": "BootSampleEngine",
-      "evidence": "SampleGameClient.exe (0x13B9) imports SampleGameEngine.dll!BootSampleEngine @ export RVA 0x132A",
+      "certainty": "Possible",
+      "confidence": 0.78,
+      "evidence": "SampleGameClient.exe calls GetProcAddress(\"BootSampleEngine\") @ 0x13DE matching export in SampleGameEngine_stripped.dll @ 0x132A (module handle not statically proven)",
       "from_module": "SampleGameClient.exe",
-      "from_rva": "0x13B9",
-      "kind": "PE Import -> Export",
-      "target_subsystem": "",
-      "to_module": "SampleGameEngine.dll",
+      "from_rva": "0x13DE",
+      "kind": "Dynamic GetProcAddress -> Export",
+      "target_subsystem": "Dynamically Resolved Export",
+      "to_module": "SampleGameEngine_stripped.dll",
       "to_rva": "0x132A"
     },
     {
-      "artifact": "DestroySampleEntity",
-      "evidence": "SampleGameClient.exe (0x144B) imports SampleGameEngine.dll!DestroySampleEntity @ export RVA 0x10FA",
-      "from_module": "SampleGameClient.exe",
-      "from_rva": "0x144B",
-      "kind": "PE Import -> Export",
-      "target_subsystem": "",
-      "to_module": "SampleGameEngine.dll",
-      "to_rva": "0x10FA"
-    },
-    {
       "artifact": "\\\\.\\SampleGuardDrv",
-      "evidence": "SampleGameClient.exe references Win32 device path \"\\\\.\\SampleGuardDrv\" (@ 0x6BB0) exposed by kernel driver SampleMockDriver.sys",
+      "certainty": "Confirmed",
+      "confidence": 0.88,
+      "evidence": "SampleGameClient.exe references Win32 device path \"\\\\.\\SampleGuardDrv\" (@ 0x6C00, xref from fn 0x13A0) exposed by kernel driver SampleMockDriver.sys",
       "from_module": "SampleGameClient.exe",
       "from_rva": "0x13A0",
       "kind": "User -> Kernel Device Symlink",
@@ -32,10 +26,24 @@
     },
     {
       "artifact": "IOCTL 0x80006004 (METHOD_BUFFERED)",
-      "evidence": "SampleGameClient.exe dispatches DeviceIoControl(0x80006004) @ RVA 0x1435 -> handled by SampleMockDriver.sys IRP_MJ_DEVICE_CONTROL @ RVA 0x6030 (cmp @ 0x6038)",
+      "certainty": "Confirmed",
+      "confidence": 0.94,
+      "evidence": "SampleGameClient.exe dispatches DeviceIoControl(0x80006004) @ RVA 0x1465 [x64 arg2 via EDX/RDX dataflow] -> handled by SampleMockDriver.sys IRP_MJ_DEVICE_CONTROL @ RVA 0x6030 (cmp @ 0x6038)",
       "from_module": "SampleGameClient.exe",
-      "from_rva": "0x1435",
-      "kind": "User DeviceIoControl -> Driver IOCTL",
+      "from_rva": "0x1465",
+      "kind": "User IOCTL Call -> Driver Handler",
+      "target_subsystem": "IRP_MJ_DEVICE_CONTROL",
+      "to_module": "SampleMockDriver.sys",
+      "to_rva": "0x6030"
+    },
+    {
+      "artifact": "IOCTL 0x8000200B (METHOD_NEITHER)",
+      "certainty": "Confirmed",
+      "confidence": 0.93,
+      "evidence": "SampleGameClient.exe dispatches NtDeviceIoControlFile(0x8000200B) @ RVA 0x14AD [x64 arg6 via [rsp+0x28] stack-slot dataflow] -> handled by SampleMockDriver.sys IRP_MJ_DEVICE_CONTROL @ RVA 0x6030 (cmp @ 0x6052)",
+      "from_module": "SampleGameClient.exe",
+      "from_rva": "0x14AD",
+      "kind": "User IOCTL Call -> Driver Handler",
       "target_subsystem": "IRP_MJ_DEVICE_CONTROL",
       "to_module": "SampleMockDriver.sys",
       "to_rva": "0x6030"
@@ -43,13 +51,15 @@
   ],
   "external_system_dependencies": [
     "KERNEL32.dll",
+    "SampleGameEngine.dll",
     "VCRUNTIME140.dll",
     "VCRUNTIME140_1.dll",
     "api-ms-win-crt-heap-l1-1-0.dll",
     "api-ms-win-crt-locale-l1-1-0.dll",
     "api-ms-win-crt-math-l1-1-0.dll",
     "api-ms-win-crt-runtime-l1-1-0.dll",
-    "api-ms-win-crt-stdio-l1-1-0.dll"
+    "api-ms-win-crt-stdio-l1-1-0.dll",
+    "ntdll.dll"
   ],
   "modules": [
     {
@@ -58,7 +68,7 @@
       "exports": 0,
       "file_name": "SampleGameClient.exe",
       "functions": 84,
-      "imports": 44,
+      "imports": 46,
       "ioctls": 0,
       "role": "User-Mode PE Application / Library"
     },
@@ -66,7 +76,7 @@
       "app_classes": 15,
       "arch": "x64",
       "exports": 4,
-      "file_name": "SampleGameEngine.dll",
+      "file_name": "SampleGameEngine_stripped.dll",
       "functions": 139,
       "imports": 34,
       "ioctls": 0,
@@ -83,5 +93,5 @@
       "role": "Windows Kernel Driver (WDM)"
     }
   ],
-  "schema": "abi_archaeologist_ecosystem_v1"
+  "schema": "abi_archaeologist_ecosystem_v2"
 }

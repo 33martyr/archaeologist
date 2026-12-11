@@ -488,28 +488,191 @@ int main(int argc, char** argv) {
             CHECK(eco.modules.size() == 3);
 
             bool saw_pe_import_export = false;
+            bool saw_dynamic_getproc = false;
             bool saw_dev_symlink_link = false;
             bool saw_user_to_kernel_ioctl = false;
+            bool saw_nt_stack_ioctl = false;
             for (const auto& l : eco.links) {
                 if (l.kind == archaeologist::CrossModuleLinkKind::ImportExportSymbol &&
+                    l.certainty == archaeologist::LinkCertainty::Confirmed &&
                     l.from_module == "SampleGameClient.exe" && l.to_module == "SampleGameEngine.dll" &&
                     l.artifact_name == "BootSampleEngine") {
                     saw_pe_import_export = true;
+                }
+                if (l.kind == archaeologist::CrossModuleLinkKind::DynamicImportSymbol &&
+                    l.certainty == archaeologist::LinkCertainty::Possible &&
+                    l.from_module == "SampleGameClient.exe" && l.to_module == "SampleGameEngine.dll" &&
+                    l.artifact_name == "BootSampleEngine") {
+                    saw_dynamic_getproc = true;
                 }
                 if (l.kind == archaeologist::CrossModuleLinkKind::UserToKernelDeviceLink &&
                     l.from_module == "SampleGameClient.exe" && l.to_module == "SampleMockDriver.sys") {
                     saw_dev_symlink_link = true;
                 }
                 if (l.kind == archaeologist::CrossModuleLinkKind::UserToKernelIoctl &&
+                    l.certainty == archaeologist::LinkCertainty::Confirmed &&
                     l.from_module == "SampleGameClient.exe" && l.to_module == "SampleMockDriver.sys" &&
                     l.artifact_name.find("0x80006004") != std::string::npos) {
                     saw_user_to_kernel_ioctl = true;
                 }
+                if (l.kind == archaeologist::CrossModuleLinkKind::UserToKernelIoctl &&
+                    l.certainty == archaeologist::LinkCertainty::Confirmed &&
+                    l.from_module == "SampleGameClient.exe" && l.to_module == "SampleMockDriver.sys" &&
+                    l.artifact_name.find("0x8000200B") != std::string::npos &&
+                    l.evidence.find("NtDeviceIoControlFile") != std::string::npos) {
+                    saw_nt_stack_ioctl = true;
+                }
             }
-            CHECK_MSG(saw_pe_import_export, "Expected SampleGameClient.exe -> SampleGameEngine.dll!BootSampleEngine link");
+            CHECK_MSG(saw_pe_import_export, "Expected Confirmed SampleGameClient.exe -> SampleGameEngine.dll!BootSampleEngine link");
+            CHECK_MSG(saw_dynamic_getproc, "Expected Possible GetProcAddress(\"BootSampleEngine\") dynamic import link");
             CHECK_MSG(saw_dev_symlink_link, "Expected SampleGameClient.exe \\\\.\\SampleGuardDrv -> SampleMockDriver.sys link");
-            CHECK_MSG(saw_user_to_kernel_ioctl, "Expected SampleGameClient.exe DeviceIoControl(0x80006004) -> SampleMockDriver.sys handler link");
+            CHECK_MSG(saw_user_to_kernel_ioctl, "Expected DeviceIoControl(0x80006004) -> SampleMockDriver.sys handler link");
+            CHECK_MSG(saw_nt_stack_ioctl, "Expected NtDeviceIoControlFile(0x8000200B via [rsp+0x28]) -> SampleMockDriver.sys METHOD_NEITHER link");
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. v3.2 Trustworthiness: Adversarial CFG, VTable Reorder, Hungarian Ambiguity,
+    //    Tri-State Unknown ABI Verdict & Malformed-PE Parser Fuzz Resilience
+    // -------------------------------------------------------------------------
+    // 5A. Adversarial CFG (Dominators, Nested Loops >= 2, Large Function > 400 insns) & VTable Slot Reordering
+    {
+        const auto adv_v1 = bin_dir / "corpus" / "stripped" / "AdversarialCFG_v1.dll";
+        const auto adv_v2 = bin_dir / "corpus" / "stripped" / "AdversarialCFG_v2.dll";
+        CHECK_MSG(std::filesystem::exists(adv_v1), adv_v1.string());
+        CHECK_MSG(std::filesystem::exists(adv_v2), adv_v2.string());
+        if (std::filesystem::exists(adv_v1) && std::filesystem::exists(adv_v2)) {
+            archaeologist::AnalysisPipeline ap1, ap2;
+            archaeologist::AnalysisSession as1, as2;
+            archaeologist::PipelineOptions ao1, ao2;
+            ao1.binary_path = adv_v1;
+            ao2.binary_path = adv_v2;
+            CHECK_MSG(ap1.run(ao1, as1, &err), err);
+            CHECK_MSG(ap2.run(ao2, as2, &err), err);
+
+            bool saw_nested_loop = false;
+            bool saw_large_fn = false;
+            bool saw_wl_colors = false;
+            for (const auto& fn : as1.model.functions) {
+                if (fn.max_loop_depth >= 2) saw_nested_loop = true;
+                if (fn.instruction_count > 400 || fn.basic_block_count >= 15) saw_large_fn = true;
+                if (fn.wl_block_colors.size() >= 4) saw_wl_colors = true;
+            }
+            CHECK_MSG(saw_nested_loop, "Expected Cooper-Harvey-Kennedy dominator loop analysis to detect max_loop_depth >= 2");
+            CHECK_MSG(saw_large_fn, "Expected large function (>400 insns / >=15 BBs) decoded without 380-instruction truncation");
+            CHECK_MSG(saw_wl_colors, "Expected 2-round Weisfeiler-Lehman refined block colors populated");
+
+            // Silent VTable slot reordering: same slot count (3 == 3), swapped vslot#1 <-> vslot#2!
+            const auto aevo = archaeologist::BinaryEvolutionDiffer::compare(as1, as2);
+            bool saw_vtable_reorder = false;
+            for (const auto& cd : aevo.class_diffs) {
+                if (cd.class_name.find("CReorderTarget") != std::string::npos) {
+                    CHECK(cd.old_vtable_slots == cd.new_vtable_slots);
+                    CHECK(cd.abi_status == archaeologist::ABICompatibilityStatus::ABIBreaking);
+                    for (const auto& vs : cd.vtable_slot_diffs) {
+                        if (vs.kind == archaeologist::VTableSlotDiffKind::Reordered) {
+                            saw_vtable_reorder = true;
+                        }
+                    }
+                }
+            }
+            CHECK_MSG(saw_vtable_reorder, "Expected silent VTable slot reordering detected even when slot count is unchanged!");
+            CHECK(aevo.compatibility_score < 100.0);
+        }
+    }
+
+    // 5B. Hungarian Global Bipartite Matching & Ambiguity Margin (`UncertainMatch`) on Twin /GR- Classes
+    {
+        const auto an1 = bin_dir / "corpus" / "stripped" / "AdversarialCFG_NoRTTI_v1.dll";
+        const auto an2 = bin_dir / "corpus" / "stripped" / "AdversarialCFG_NoRTTI_v2.dll";
+        if (std::filesystem::exists(an1) && std::filesystem::exists(an2)) {
+            archaeologist::AnalysisPipeline p1, p2;
+            archaeologist::AnalysisSession s1, s2;
+            archaeologist::PipelineOptions o1, o2;
+            o1.binary_path = an1;
+            o2.binary_path = an2;
+            CHECK_MSG(p1.run(o1, s1, &err), err);
+            CHECK_MSG(p2.run(o2, s2, &err), err);
+
+            const auto nevo = archaeologist::BinaryEvolutionDiffer::compare(s1, s2);
+            CHECK_MSG(nevo.nortti_cfg_matched_classes >= 2, "Expected Hungarian matcher to pair /GR- classes");
+            CHECK_MSG(nevo.uncertain_nortti_matches >= 1,
+                      "Expected competing structurally identical twin /GR- classes to trigger UncertainMatch ambiguity margin!");
+        }
+    }
+
+    // 5C. Tri-State ABI Verdict: Unknown (0) -> Known size MUST NOT produce a false ABI Break!
+    {
+        archaeologist::AnalysisSession s_old, s_new;
+        s_old.model.binary.file_name = "Synthetic_v1.dll";
+        s_new.model.binary.file_name = "Synthetic_v2.dll";
+        archaeologist::ReconstructedClass c_old, c_new;
+        c_old.key = "Synth::CUnknownSize";
+        c_old.full_demangled_name = "Synth::CUnknownSize";
+        c_old.short_name = "CUnknownSize";
+        c_old.has_rtti = true;
+        c_old.domain = archaeologist::ClassDomain::Application;
+        c_old.inferred_size = 0; // Unknown in v1!
+
+        c_new = c_old;
+        c_new.inferred_size = 0x40; // Known in v2!
+
+        s_old.model.classes.push_back(c_old);
+        s_new.model.classes.push_back(c_new);
+        s_old.model.rebuild_indices();
+        s_new.model.rebuild_indices();
+
+        const auto sevo = archaeologist::BinaryEvolutionDiffer::compare(s_old, s_new);
+        CHECK(sevo.abi_breaking_classes == 0);
+        CHECK(sevo.abi_unknown_classes == 1);
+        CHECK(sevo.class_diffs.size() == 1);
+        if (!sevo.class_diffs.empty()) {
+            CHECK(sevo.class_diffs[0].abi_status == archaeologist::ABICompatibilityStatus::Unknown);
+            CHECK(!sevo.class_diffs[0].is_abi_breaking);
+        }
+    }
+
+    // 5D. Malformed PE Parser Resilience & Deterministic Fuzzing (Zero Crashes / Safe Rejection)
+    {
+        std::string perr;
+        archaeologist::PEImage pe_bad;
+        CHECK(!pe_bad.load_from_memory({}, "empty.bin", &perr));
+        CHECK(!pe_bad.load_from_memory(std::vector<uint8_t>(32, 0x41), "garbage32.bin", &perr));
+
+        // Valid MZ magic but out-of-bounds e_lfanew
+        std::vector<uint8_t> bad_lfanew(128, 0);
+        bad_lfanew[0] = 'M'; bad_lfanew[1] = 'Z';
+        bad_lfanew[0x3C] = 0xFF; bad_lfanew[0x3D] = 0xFF; bad_lfanew[0x3E] = 0x7F;
+        CHECK(!pe_bad.load_from_memory(bad_lfanew, "bad_lfanew.bin", &perr));
+
+        // Deterministic byte-mutation fuzzing of a real PE image (64 mutated variants)
+        const auto& real_bytes = pipeline.pe_image().raw_bytes();
+        CHECK(real_bytes.size() > 1024);
+        uint32_t rng = 0xC0FFEE42u;
+        auto next_rand = [&]() -> uint32_t {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            return rng;
+        };
+        uint32_t fuzz_survived = 0;
+        for (int iter = 0; iter < 64; ++iter) {
+            std::vector<uint8_t> mut = real_bytes;
+            if (iter % 4 == 0) {
+                // Truncate at random header/section boundary
+                mut.resize(next_rand() % 1024u);
+            } else {
+                // Mutate 12 bytes in headers & directory tables
+                for (int k = 0; k < 12; ++k) {
+                    const size_t pos = next_rand() % std::min<size_t>(mut.size(), 2048);
+                    mut[pos] = static_cast<uint8_t>(next_rand() & 0xFFu);
+                }
+            }
+            archaeologist::PEImage fuzz_pe;
+            (void)fuzz_pe.load_from_memory(std::move(mut), "fuzz_iter.pe", &perr);
+            ++fuzz_survived;
+        }
+        CHECK(fuzz_survived == 64);
     }
 
     if (g_failures == 0) {

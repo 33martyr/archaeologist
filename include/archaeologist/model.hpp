@@ -209,7 +209,13 @@ struct AnalyzedFunction {
     uint32_t cfg_edge_count = 0;
     uint32_t cyclomatic_complexity = 1;
     uint32_t loop_backedge_count = 0;
+    uint32_t max_loop_depth = 0;
+    uint32_t direct_call_count = 0;
+    uint32_t indirect_call_count = 0;
+    uint32_t switch_jump_count = 0;
+    bool has_tail_call = false;
     uint64_t cfg_topology_hash = 0;
+    std::vector<uint64_t> wl_block_colors; // Sorted 2-round Weisfeiler-Lehman refined block hashes
     std::vector<uint32_t> mnemonic_trigrams;
     std::vector<int32_t> accessed_disps;
 };

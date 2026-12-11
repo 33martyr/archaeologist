@@ -16,6 +16,32 @@ enum class DiffChangeKind {
     Unchanged
 };
 
+enum class ABICompatibilityStatus {
+    ABICompatible,
+    ABIBreaking,
+    Unknown
+};
+
+enum class MatchCertainty {
+    ExactSymbol,
+    ConfidentStructural,
+    UncertainMatch,
+    Unmatched
+};
+
+enum class VTableSlotDiffKind {
+    Unchanged,
+    Added,
+    Removed,
+    Reordered,
+    ImplementationChanged,
+    ThunkChanged
+};
+
+std::string format_abi_compatibility_status(ABICompatibilityStatus status);
+std::string format_match_certainty(MatchCertainty certainty);
+std::string format_vtable_slot_diff_kind(VTableSlotDiffKind kind);
+
 struct HeaderDiffLine {
     char op = ' '; // ' ' unchanged, '-' removed from v1, '+' added in v2
     uint32_t old_line_num = 0;
@@ -32,6 +58,18 @@ struct FieldEvolutionDelta {
     std::string summary;
 };
 
+struct VTableSlotDiff {
+    uint32_t slot_index = 0;
+    uint32_t matched_new_slot = 0; // Populated when kind == Reordered
+    VTableSlotDiffKind kind = VTableSlotDiffKind::Unchanged;
+    uint32_t old_target_rva = 0;
+    uint32_t new_target_rva = 0;
+    int32_t old_this_adjust = 0;
+    int32_t new_this_adjust = 0;
+    double cfg_similarity = 1.0;
+    std::string summary;
+};
+
 struct ClassEvolutionDiff {
     DiffChangeKind kind = DiffChangeKind::Unchanged;
     std::string class_name;       // Display name (or "AnonClass_0xA -> AnonClass_0xB" for /GR-)
@@ -41,7 +79,9 @@ struct ClassEvolutionDiff {
     std::string new_key;
 
     std::string match_method = "Exact RTTI / Symbol";
+    MatchCertainty match_certainty = MatchCertainty::ExactSymbol;
     double match_similarity = 1.0;
+    double match_ambiguity_margin = 1.0;
 
     uint32_t old_sizeof = 0;
     uint32_t new_sizeof = 0;
@@ -50,10 +90,13 @@ struct ClassEvolutionDiff {
     double old_confidence = 0.0;
     double new_confidence = 0.0;
 
+    ABICompatibilityStatus abi_status = ABICompatibilityStatus::ABICompatible;
     bool is_abi_breaking = false;
     std::vector<std::string> breaking_reasons;
-    std::vector<std::string> migration_advisories; // Downstream SDK / modding / preservation impact
+    std::vector<std::string> compatibility_notes;     // Non-breaking & unknown-evidence explanations
+    std::vector<std::string> migration_advisories;    // Downstream SDK / modding / preservation impact
     std::vector<FieldEvolutionDelta> field_deltas;
+    std::vector<VTableSlotDiff> vtable_slot_diffs;
     std::vector<std::string> relation_deltas;
 
     // Side-by-side & LCS unified C++20 header diff
@@ -95,13 +138,19 @@ struct BinaryEvolutionReport {
     uint32_t classes_modified = 0;
     uint32_t classes_unchanged = 0;
     uint32_t nortti_cfg_matched_classes = 0;
+    uint32_t uncertain_nortti_matches = 0;
 
     uint32_t vtables_modified = 0;
     uint32_t abi_breaking_classes = 0;
+    uint32_t abi_unknown_classes = 0;
 
     uint32_t functions_added = 0;
     uint32_t functions_removed = 0;
     uint32_t functions_modified = 0;
+
+    // Binary Compatibility Intelligence Summary
+    double compatibility_score = 100.0; // 0.0 - 100.0
+    std::string compatibility_verdict = "ABI Compatible";
 
     std::vector<ClassEvolutionDiff> class_diffs;
     std::vector<FunctionEvolutionDiff> function_diffs;

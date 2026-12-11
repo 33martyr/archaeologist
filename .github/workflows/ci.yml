@@ -1,4 +1,4 @@
-name: Windows C++20 Build, Corpus Calibration & Regression CI
+name: Windows C++20 Build, Multi-Toolchain CI, Calibration & Release Packaging
 
 on:
   push:
@@ -8,9 +8,12 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-and-benchmark:
-    name: MSVC x64 Build + 5-Regime Corpus & Real-World DLL Regression
+  build-and-benchmark-x64:
+    name: MSVC x64 Build + Corpus Calibration, Adversarial CFG & Malformed-PE Regression
     runs-on: windows-latest
 
     steps:
@@ -22,13 +25,13 @@ jobs:
         with:
           arch: x64
 
-      - name: Configure CMake (Ninja, RelWithDebInfo)
+      - name: Configure CMake (Ninja, RelWithDebInfo, x64)
         run: cmake -Wno-dev -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
-      - name: Build Core Engine, Workbench GUI, CLI & 5-Regime Corpus
+      - name: Build Core Engine, Workbench GUI, CLI, Corpus & Adversarial Fixtures
         run: cmake --build build --parallel
 
-      - name: Run End-to-End & Golden Regression CTest Suite
+      - name: Run End-to-End, Adversarial CFG & Malformed-PE CTest Suite
         run: ctest --test-dir build --output-on-failure --verbose
 
       - name: Run Multi-Regime Calibration & Real-World Binary Benchmark
@@ -46,3 +49,98 @@ jobs:
           path: |
             build/benchmark_reports/benchmark_report.md
             build/benchmark_reports/benchmark_results.json
+
+      - name: Stage Windows x64 Release Package (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME
+          $stage = "build\release\ABIArchaeologist-$ver-win-x64"
+          New-Item -ItemType Directory -Force -Path "$stage\samples" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\examples" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\tools" | Out-Null
+
+          Copy-Item "build\bin\ABIArchaeologist.exe" "$stage\"
+          Copy-Item "build\bin\archaeologist-cli.exe" "$stage\"
+          if (Test-Path "build\bin\msdia140.dll") { Copy-Item "build\bin\msdia140.dll" "$stage\" }
+          Copy-Item "build\bin\stripped\SampleGameEngine_stripped.dll" "$stage\samples\"
+          Copy-Item "build\bin\stripped\SampleGameEngine_v2_stripped.dll" "$stage\samples\"
+          Copy-Item "build\bin\SampleMockDriver.sys" "$stage\samples\"
+          Copy-Item "build\bin\SampleGameClient.exe" "$stage\samples\"
+          Copy-Item -Recurse "docs\benchmarks\sample_evolution" "$stage\examples\"
+          Copy-Item -Recurse "docs\benchmarks\sample_ecosystem" "$stage\examples\"
+          Copy-Item "tools\*.py" "$stage\tools\"
+          Copy-Item "LICENSE", "README.md", "BENCHMARKS.md" "$stage\"
+
+          @"
+          # ABI Archaeologist $ver (Windows x64) — Quick Start
+
+          ## 1. Launch Interactive Workbench GUI
+          ABIArchaeologist.exe .\samples\SampleGameEngine_stripped.dll
+
+          ## 2. Run Binary Compatibility & Evolution Diff (v1 -> v2)
+          archaeologist-cli.exe .\samples\SampleGameEngine_stripped.dll --diff .\samples\SampleGameEngine_v2_stripped.dll -o .\out_evolution
+
+          ## 3. Run Multi-Module Ecosystem Graph (.exe + .dll + .sys)
+          archaeologist-cli.exe --ecosystem-mod .\samples\SampleGameClient.exe --ecosystem-mod .\samples\SampleGameEngine_stripped.dll --ecosystem-mod .\samples\SampleMockDriver.sys -o .\out_ecosystem
+          "@ | Out-File -FilePath "$stage\QUICKSTART.md" -Encoding utf8
+
+          $zipPath = "build\release\ABIArchaeologist-$ver-win-x64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+          "$hash  ABIArchaeologist-$ver-win-x64.zip" | Out-File -FilePath "build\release\SHA256SUMS.txt" -Encoding ascii
+
+      - name: Publish Release Zip & SHA-256 Checksums to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = $env:GITHUB_REF_NAME
+          $zipPath = "build\release\ABIArchaeologist-$ver-win-x64.zip"
+          $sumPath = "build\release\SHA256SUMS.txt"
+          gh release view $ver 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $ver $zipPath $sumPath --title "ABI Archaeologist $ver" --generate-notes
+          } else {
+            gh release upload $ver $zipPath $sumPath --clobber
+          }
+
+  build-msvc-x86:
+    name: MSVC x86 (Win32) Portability Build
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize MSVC x86 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Configure CMake (Ninja, x86)
+        run: cmake -Wno-dev -S . -B build-x86 -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build Core, CLI & GUI on x86
+        run: cmake --build build-x86 --target archaeologist_core archaeologist-cli ABIArchaeologist SampleGameEngine --parallel
+
+  build-clang-cl-x64:
+    name: clang-cl x64 Portability Build
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake with clang-cl (Ninja, x64)
+        run: cmake -Wno-dev -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+
+      - name: Build Core, CLI & GUI with clang-cl
+        run: cmake --build build-clang --target archaeologist_core archaeologist-cli ABIArchaeologist --parallel

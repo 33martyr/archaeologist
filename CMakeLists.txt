@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ABIArchaeologist VERSION 1.0.0 LANGUAGES C CXX)
+project(ABIArchaeologist VERSION 3.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -255,9 +255,38 @@ if(MSVC)
     add_corpus_dll(Corpus_NoRTTI_v2  "/O2;/Ob2;/GR-;/Zi;-DCORPUS_V2_EVOLUTION=1" "/DEBUG;/INCREMENTAL:NO;/OPT:REF;/OPT:ICF")
 
     add_executable(SampleGameClient samples/sample_engine/sample_client.cpp)
-    target_link_libraries(SampleGameClient PRIVATE SampleGameEngine)
+    target_link_libraries(SampleGameClient PRIVATE SampleGameEngine ntdll)
     target_compile_options(SampleGameClient PRIVATE /O2 /Ob0 /Zi)
     target_link_options(SampleGameClient PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+
+    # Adversarial CFG, Hungarian matching & VTable-reorder evaluation fixtures (v1 & v2, RTTI + /GR-)
+    function(add_adversarial_dll TARGET_NAME COMPILE_FLAGS LINK_FLAGS)
+        add_library(${TARGET_NAME} SHARED samples/corpus/adversarial_cfg.cpp)
+        set_target_properties(${TARGET_NAME} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/corpus"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/corpus"
+            PDB_OUTPUT_DIRECTORY     "${CMAKE_BINARY_DIR}/bin/corpus"
+        )
+        foreach(OC DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+            set_target_properties(${TARGET_NAME} PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY_${OC} "${CMAKE_BINARY_DIR}/bin/corpus"
+                LIBRARY_OUTPUT_DIRECTORY_${OC} "${CMAKE_BINARY_DIR}/lib/corpus"
+                PDB_OUTPUT_DIRECTORY_${OC}     "${CMAKE_BINARY_DIR}/bin/corpus"
+            )
+        endforeach()
+        target_compile_options(${TARGET_NAME} PRIVATE ${COMPILE_FLAGS})
+        target_link_options(${TARGET_NAME} PRIVATE ${LINK_FLAGS})
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/corpus/stripped"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${TARGET_NAME}>"
+                "${CMAKE_BINARY_DIR}/bin/corpus/stripped/${TARGET_NAME}.dll"
+        )
+    endfunction()
+    add_adversarial_dll(AdversarialCFG_v1        "/O2;/Ob0;/GR;/Zi"                       "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
+    add_adversarial_dll(AdversarialCFG_v2        "/O2;/Ob0;/GR;/Zi;-DADVERSARIAL_V2=1"    "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
+    add_adversarial_dll(AdversarialCFG_NoRTTI_v1 "/O2;/Ob0;/GR-;/Zi"                      "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
+    add_adversarial_dll(AdversarialCFG_NoRTTI_v2 "/O2;/Ob0;/GR-;/Zi;-DADVERSARIAL_V2=1"   "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
 
     add_library(SampleMockDriver SHARED samples/mock_driver/mock_driver.cpp)
     set_target_properties(SampleMockDriver PROPERTIES SUFFIX ".sys")
@@ -269,7 +298,9 @@ if(MSVC)
     target_link_options(SampleNativeUserNT PRIVATE /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:NativeProcessStartup /OPT:NOREF)
     target_link_libraries(SampleNativeUserNT PRIVATE ntdll)
 
-    list(APPEND SECURITY_FIXTURE_TARGETS Corpus_NoRTTI_v2 SampleGameClient SampleMockDriver SampleNativeUserNT)
+    list(APPEND SECURITY_FIXTURE_TARGETS
+        Corpus_NoRTTI_v2 SampleGameClient SampleMockDriver SampleNativeUserNT
+        AdversarialCFG_v1 AdversarialCFG_v2 AdversarialCFG_NoRTTI_v1 AdversarialCFG_NoRTTI_v2)
 endif()
 
 # 9. Automated End-to-End Test Suite

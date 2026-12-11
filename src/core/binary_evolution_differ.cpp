@@ -5,8 +5,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -15,15 +17,128 @@
 
 namespace archaeologist {
 
+std::string format_abi_compatibility_status(ABICompatibilityStatus status) {
+    switch (status) {
+        case ABICompatibilityStatus::ABICompatible: return "ABI Compatible";
+        case ABICompatibilityStatus::ABIBreaking:   return "ABI Breaking";
+        case ABICompatibilityStatus::Unknown:       return "Unknown (Insufficient Evidence)";
+    }
+    return "Unknown";
+}
+
+std::string format_match_certainty(MatchCertainty certainty) {
+    switch (certainty) {
+        case MatchCertainty::ExactSymbol:         return "Exact Symbol / RTTI";
+        case MatchCertainty::ConfidentStructural: return "Confident Structural Match";
+        case MatchCertainty::UncertainMatch:      return "Uncertain Match (Low Margin)";
+        case MatchCertainty::Unmatched:           return "Unmatched";
+    }
+    return "Unknown";
+}
+
+std::string format_vtable_slot_diff_kind(VTableSlotDiffKind kind) {
+    switch (kind) {
+        case VTableSlotDiffKind::Unchanged:             return "Unchanged";
+        case VTableSlotDiffKind::Added:                 return "Added";
+        case VTableSlotDiffKind::Removed:               return "Removed";
+        case VTableSlotDiffKind::Reordered:             return "Reordered";
+        case VTableSlotDiffKind::ImplementationChanged: return "Implementation Changed";
+        case VTableSlotDiffKind::ThunkChanged:          return "Adjustor Thunk Changed";
+    }
+    return "Unknown";
+}
+
 namespace {
 
-uint32_t primary_vtable_slot_count(const AnalysisSession& s, const ReconstructedClass& cls) {
+const VTableInfo* find_primary_vtable(const AnalysisSession& s, const ReconstructedClass& cls) {
     for (size_t vti : cls.vtable_indices) {
         if (s.model.vtables[vti].subobject_offset == 0) {
-            return static_cast<uint32_t>(s.model.vtables[vti].methods.size());
+            return &s.model.vtables[vti];
         }
     }
+    return nullptr;
+}
+
+uint32_t primary_vtable_slot_count(const AnalysisSession& s, const ReconstructedClass& cls) {
+    if (const auto* vt = find_primary_vtable(s, cls)) {
+        return static_cast<uint32_t>(vt->methods.size());
+    }
     return 0;
+}
+
+// Exact Kuhn-Munkres (Hungarian) maximum-weight bipartite matching solver.
+// Input: rows x cols matrix of non-negative weights in [0.0, 1.0].
+// Output: for each row i in [0, rows), returns assigned col j in [0, cols) or -1.
+std::vector<int> solve_max_weight_bipartite(const std::vector<std::vector<double>>& sim_matrix) {
+    const size_t rows = sim_matrix.size();
+    if (rows == 0) return {};
+    const size_t cols = sim_matrix[0].size();
+    if (cols == 0) return std::vector<int>(rows, -1);
+
+    const size_t n = std::max(rows, cols);
+    constexpr int64_t kScale = 100000;
+    constexpr int64_t kInf = (std::numeric_limits<int64_t>::max)() / 4;
+
+    // Cost matrix (1-indexed): minimize cost = (kScale - weight)
+    std::vector<std::vector<int64_t>> cost(n + 1, std::vector<int64_t>(n + 1, kScale));
+    for (size_t i = 0; i < rows; ++i) {
+        for (size_t j = 0; j < cols; ++j) {
+            const int64_t w = static_cast<int64_t>(std::llround(std::clamp(sim_matrix[i][j], 0.0, 1.0) * kScale));
+            cost[i + 1][j + 1] = kScale - w;
+        }
+    }
+
+    std::vector<int64_t> u(n + 1, 0), v(n + 1, 0);
+    std::vector<size_t> p(n + 1, 0), way(n + 1, 0);
+
+    for (size_t i = 1; i <= n; ++i) {
+        p[0] = i;
+        size_t j0 = 0;
+        std::vector<int64_t> minv(n + 1, kInf);
+        std::vector<uint8_t> used(n + 1, 0);
+        do {
+            used[j0] = 1;
+            const size_t i0 = p[j0];
+            int64_t delta = kInf;
+            size_t j1 = 0;
+            for (size_t j = 1; j <= n; ++j) {
+                if (!used[j]) {
+                    const int64_t cur = cost[i0][j] - u[i0] - v[j];
+                    if (cur < minv[j]) {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+                    if (minv[j] < delta) {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+            }
+            for (size_t j = 0; j <= n; ++j) {
+                if (used[j]) {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] -= delta;
+                }
+            }
+            j0 = j1;
+        } while (p[j0] != 0);
+
+        do {
+            const size_t j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+        } while (j0 != 0);
+    }
+
+    std::vector<int> assignment(rows, -1);
+    for (size_t j = 1; j <= cols; ++j) {
+        if (p[j] >= 1 && p[j] <= rows) {
+            assignment[p[j] - 1] = static_cast<int>(j - 1);
+        }
+    }
+    return assignment;
 }
 
 std::vector<std::string> split_header_lines(const std::string& text) {
@@ -32,7 +147,6 @@ std::vector<std::string> split_header_lines(const std::string& text) {
     std::string ln;
     while (std::getline(iss, ln)) {
         if (!ln.empty() && ln.back() == '\r') ln.pop_back();
-        // Omit file-specific top banner lines ("// Binary: ...") so diff highlights true ABI & layout drift
         if (ln.starts_with("// ") && (ln.find("Reconstructed by ABI Archaeologist") != std::string::npos ||
                                       ln.find("Binary: ") != std::string::npos)) {
             continue;
@@ -51,7 +165,6 @@ std::vector<HeaderDiffLine> compute_lcs_header_diff(const std::string& old_hdr, 
     std::vector<HeaderDiffLine> out;
     if (n == 0 && m == 0) return out;
     if (n * m > 160000) {
-        // Fallback linear emission for unusually massive headers
         for (size_t i = 0; i < n; ++i) out.push_back(HeaderDiffLine{'-', static_cast<uint32_t>(i + 1), 0, a[i]});
         for (size_t j = 0; j < m; ++j) out.push_back(HeaderDiffLine{'+', 0, static_cast<uint32_t>(j + 1), b[j]});
         return out;
@@ -146,10 +259,16 @@ std::map<std::string, const AnalyzedFunction*> build_semantic_function_map(
             }
         }
         uint32_t ctor_ord = 0;
+        uint32_t dtor_ord = 0;
         for (const auto& sf : cls.special_functions) {
             if (sf.kind == "Constructor") {
                 if (const auto* fn = s.model.find_function(sf.rva)) {
                     const std::string id = cname + "::Constructor#" + std::to_string(ctor_ord++);
+                    out.emplace(id, fn);
+                }
+            } else if (sf.kind == "Destructor" || sf.kind == "DeletingDestructor") {
+                if (const auto* fn = s.model.find_function(sf.rva)) {
+                    const std::string id = cname + "::Destructor#" + std::to_string(dtor_ord++);
                     out.emplace(id, fn);
                 }
             }
@@ -196,7 +315,7 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
     rep.updated_binary = updated.model.binary.file_name;
 
     // -------------------------------------------------------------------------
-    // 1A. Pair RTTI / Symbol-Named Application Classes + Bipartite CFG Pairing for /GR- Classes
+    // 1A. Pair RTTI/Symbol-Named Classes + Global Maximum-Weight Bipartite Matching for /GR-
     // -------------------------------------------------------------------------
     std::map<std::string, const ReconstructedClass*> base_by_name;
     std::vector<const ReconstructedClass*> base_nortti_pool;
@@ -220,43 +339,63 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
         }
     }
 
-    // Greedy best-first bipartite CFG + VTable + Layout matching across `/GR-` anonymous classes
-    struct CandidatePair {
-        size_t base_idx = 0;
-        size_t upd_idx = 0;
+    struct StructuralMatchInfo {
+        const ReconstructedClass* base_cls = nullptr;
         double similarity = 0.0;
+        double ambiguity_margin = 1.0;
+        MatchCertainty certainty = MatchCertainty::ConfidentStructural;
     };
-    std::vector<CandidatePair> candidates;
-    for (size_t bi = 0; bi < base_nortti_pool.size(); ++bi) {
-        for (size_t ui = 0; ui < upd_nortti_pool.size(); ++ui) {
-            const double sim = CFGAnalyzer::compute_nortti_class_similarity(
-                baseline, *base_nortti_pool[bi], updated, *upd_nortti_pool[ui]);
-            if (sim >= 0.62) {
-                candidates.push_back(CandidatePair{bi, ui, sim});
-            }
-        }
-    }
-    std::sort(candidates.begin(), candidates.end(), [](const CandidatePair& a, const CandidatePair& b) {
-        return a.similarity > b.similarity;
-    });
-
-    std::unordered_set<size_t> used_base_nortti;
-    std::unordered_set<size_t> used_upd_nortti;
-    std::unordered_map<std::string, std::pair<const ReconstructedClass*, double>> nortti_match_for_upd_key;
+    std::unordered_map<std::string, StructuralMatchInfo> nortti_match_for_upd_key;
     std::unordered_map<std::string, std::string> canonical_base_name;
     std::unordered_map<std::string, std::string> canonical_upd_name;
 
-    for (const auto& cp : candidates) {
-        if (used_base_nortti.contains(cp.base_idx) || used_upd_nortti.contains(cp.upd_idx)) continue;
-        used_base_nortti.insert(cp.base_idx);
-        used_upd_nortti.insert(cp.upd_idx);
-        const auto* bcls = base_nortti_pool[cp.base_idx];
-        const auto* ucls = upd_nortti_pool[cp.upd_idx];
-        nortti_match_for_upd_key[ucls->key] = {bcls, cp.similarity};
-        const std::string shared_label = baseline.effective_qualified_name(*bcls);
-        canonical_base_name[bcls->key] = shared_label;
-        canonical_upd_name[ucls->key] = shared_label;
-        ++rep.nortti_cfg_matched_classes;
+    if (!base_nortti_pool.empty() && !upd_nortti_pool.empty()) {
+        std::vector<std::vector<double>> sim_mat(
+            base_nortti_pool.size(), std::vector<double>(upd_nortti_pool.size(), 0.0));
+        for (size_t bi = 0; bi < base_nortti_pool.size(); ++bi) {
+            for (size_t ui = 0; ui < upd_nortti_pool.size(); ++ui) {
+                sim_mat[bi][ui] = CFGAnalyzer::compute_nortti_class_similarity(
+                    baseline, *base_nortti_pool[bi], updated, *upd_nortti_pool[ui]);
+            }
+        }
+
+        const auto assignment = solve_max_weight_bipartite(sim_mat);
+        constexpr double kMinAcceptSim = 0.58;
+        constexpr double kAmbiguityMargin = 0.06;
+
+        for (size_t bi = 0; bi < assignment.size(); ++bi) {
+            const int ui_signed = assignment[bi];
+            if (ui_signed < 0) continue;
+            const size_t ui = static_cast<size_t>(ui_signed);
+            const double best_sim = sim_mat[bi][ui];
+            if (best_sim < kMinAcceptSim) continue;
+
+            // Compute ambiguity margin against runner-up competitors in both row & column
+            double runner_up = 0.0;
+            for (size_t j = 0; j < upd_nortti_pool.size(); ++j) {
+                if (j != ui) runner_up = std::max(runner_up, sim_mat[bi][j]);
+            }
+            for (size_t i = 0; i < base_nortti_pool.size(); ++i) {
+                if (i != bi) runner_up = std::max(runner_up, sim_mat[i][ui]);
+            }
+            const double margin = std::max(0.0, best_sim - runner_up);
+            const bool is_uncertain = (margin < kAmbiguityMargin);
+
+            const auto* bcls = base_nortti_pool[bi];
+            const auto* ucls = upd_nortti_pool[ui];
+            StructuralMatchInfo smi;
+            smi.base_cls = bcls;
+            smi.similarity = best_sim;
+            smi.ambiguity_margin = margin;
+            smi.certainty = is_uncertain ? MatchCertainty::UncertainMatch : MatchCertainty::ConfidentStructural;
+            nortti_match_for_upd_key[ucls->key] = smi;
+
+            const std::string shared_label = baseline.effective_qualified_name(*bcls);
+            canonical_base_name[bcls->key] = shared_label;
+            canonical_upd_name[ucls->key] = shared_label;
+            ++rep.nortti_cfg_matched_classes;
+            if (is_uncertain) ++rep.uncertain_nortti_matches;
+        }
     }
 
     ExportOptions hdr_opts;
@@ -265,7 +404,7 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
     hdr_opts.emit_layout_padding = true;
 
     // -------------------------------------------------------------------------
-    // 1B. Diff Matched, Added, and Removed Classes + Migration Advisories & Header Diffs
+    // 1B. Diff Matched, Added, and Removed Classes with Tri-State ABI Verdict & Per-Slot VTable Analysis
     // -------------------------------------------------------------------------
     std::unordered_set<std::string> matched_base_keys;
 
@@ -275,16 +414,24 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
 
         const ReconstructedClass* old_cls = nullptr;
         std::string match_method = "Exact RTTI / Symbol";
+        MatchCertainty match_cert = MatchCertainty::ExactSymbol;
         double match_sim = 1.0;
+        double match_margin = 1.0;
 
         if (auto it = base_by_name.find(new_qname); it != base_by_name.end()) {
             old_cls = it->second;
         } else if (auto nit = nortti_match_for_upd_key.find(new_cls.key); nit != nortti_match_for_upd_key.end()) {
-            old_cls = nit->second.first;
-            match_sim = nit->second.second;
-            char sim_buf[64];
-            std::snprintf(sim_buf, sizeof(sim_buf), "CFG + VTable Structural Match (%d%%)",
-                          static_cast<int>(match_sim * 100.0 + 0.5));
+            old_cls = nit->second.base_cls;
+            match_sim = nit->second.similarity;
+            match_margin = nit->second.ambiguity_margin;
+            match_cert = nit->second.certainty;
+            char sim_buf[96];
+            std::snprintf(sim_buf, sizeof(sim_buf),
+                          match_cert == MatchCertainty::UncertainMatch
+                              ? "Hungarian CFG + VTable (%d%%, UNCERTAIN margin %.2f)"
+                              : "Hungarian CFG + VTable (%d%%, margin %.2f)",
+                          static_cast<int>(match_sim * 100.0 + 0.5),
+                          match_margin);
             match_method = sim_buf;
         }
 
@@ -295,9 +442,11 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
             cd.class_name = new_qname;
             cd.new_class_name = new_qname;
             cd.new_key = new_cls.key;
+            cd.match_certainty = MatchCertainty::Unmatched;
             cd.new_sizeof = updated.effective_size(new_cls);
             cd.new_vtable_slots = primary_vtable_slot_count(updated, new_cls);
             cd.new_confidence = new_cls.overall_confidence;
+            cd.abi_status = ABICompatibilityStatus::ABICompatible;
             cd.new_header_code = ProjectExporter::generate_header_for_class(updated, new_cls, hdr_opts);
             cd.header_diff_lines = compute_lcs_header_diff("", cd.new_header_code);
             rep.class_diffs.push_back(std::move(cd));
@@ -314,7 +463,9 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
         cd.old_key = old_cls->key;
         cd.new_key = new_cls.key;
         cd.match_method = match_method;
+        cd.match_certainty = match_cert;
         cd.match_similarity = match_sim;
+        cd.match_ambiguity_margin = match_margin;
         cd.old_sizeof = baseline.effective_size(*old_cls);
         cd.new_sizeof = updated.effective_size(new_cls);
         cd.old_vtable_slots = primary_vtable_slot_count(baseline, *old_cls);
@@ -322,44 +473,189 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
         cd.old_confidence = old_cls->overall_confidence;
         cd.new_confidence = new_cls.overall_confidence;
 
-        if (cd.old_sizeof != cd.new_sizeof) {
-            cd.is_abi_breaking = true;
-            cd.breaking_reasons.push_back(
-                "sizeof(" + new_qname + ") changed: " + format_rva_hex(cd.old_sizeof) +
-                " -> " + format_rva_hex(cd.new_sizeof));
+        bool has_confirmed_abi_break = false;
+        bool has_unknown_layout_evidence = false;
 
-            if (cd.new_sizeof > cd.old_sizeof && cd.old_sizeof > 0) {
-                const uint32_t delta = cd.new_sizeof - cd.old_sizeof;
-                cd.migration_advisories.push_back(
-                    "Allocation Impact: External callers/mods allocating " + format_rva_hex(cd.old_sizeof) +
-                    " bytes under-allocate by +" + std::to_string(delta) + " bytes; update SDK sizeof & derived subobject offsets.");
-            } else if (cd.new_sizeof < cd.old_sizeof && cd.new_sizeof > 0) {
-                cd.migration_advisories.push_back(
-                    "Layout Shrinkage: Object shrank from " + format_rva_hex(cd.old_sizeof) + " to " +
-                    format_rva_hex(cd.new_sizeof) + "; field reads >= +" + format_rva_hex(cd.new_sizeof) + " are out-of-bounds.");
+        if (match_cert == MatchCertainty::UncertainMatch) {
+            cd.compatibility_notes.push_back(
+                "Ambiguous /GR- structural match (margin < 0.06 vs competing class); verify manually before applying SDK migration.");
+        }
+
+        // 1) Sizeof Comparison — NEVER classify Unknown (0) -> Known as a false ABI break!
+        if (cd.old_sizeof > 0 && cd.new_sizeof > 0) {
+            if (cd.old_sizeof != cd.new_sizeof) {
+                has_confirmed_abi_break = true;
+                cd.breaking_reasons.push_back(
+                    "sizeof(" + new_qname + ") changed: " + format_rva_hex(cd.old_sizeof) +
+                    " -> " + format_rva_hex(cd.new_sizeof));
+
+                if (cd.new_sizeof > cd.old_sizeof) {
+                    const uint32_t delta = cd.new_sizeof - cd.old_sizeof;
+                    cd.migration_advisories.push_back(
+                        "Allocation Impact: External callers/mods allocating " + format_rva_hex(cd.old_sizeof) +
+                        " bytes under-allocate by +" + std::to_string(delta) + " bytes; update SDK sizeof & derived subobject offsets.");
+                } else {
+                    cd.migration_advisories.push_back(
+                        "Layout Shrinkage: Object shrank from " + format_rva_hex(cd.old_sizeof) + " to " +
+                        format_rva_hex(cd.new_sizeof) + "; field reads >= +" + format_rva_hex(cd.new_sizeof) + " are out-of-bounds.");
+                }
             }
-        }
-        if (cd.old_vtable_slots != cd.new_vtable_slots) {
-            cd.is_abi_breaking = true;
-            ++rep.vtables_modified;
-            cd.breaking_reasons.push_back(
-                "Primary VTable slot count changed: " + std::to_string(cd.old_vtable_slots) +
-                " -> " + std::to_string(cd.new_vtable_slots));
-            cd.migration_advisories.push_back(
-                "VTable Dispatch Impact: Primary virtual table changed (" + std::to_string(cd.old_vtable_slots) +
-                " -> " + std::to_string(cd.new_vtable_slots) +
-                " slots); audit derived class overrides and fixed-index virtual hooks >= slot #" +
-                std::to_string(std::min(cd.old_vtable_slots, cd.new_vtable_slots)) + ".");
+        } else if (cd.old_sizeof != cd.new_sizeof || (cd.old_sizeof == 0 && cd.new_sizeof == 0)) {
+            has_unknown_layout_evidence = true;
+            cd.compatibility_notes.push_back(
+                "Incomplete sizeof evidence (" +
+                (cd.old_sizeof > 0 ? format_rva_hex(cd.old_sizeof) : std::string("UNKNOWN")) + " -> " +
+                (cd.new_sizeof > 0 ? format_rva_hex(cd.new_sizeof) : std::string("UNKNOWN")) +
+                "); cannot confirm or rule out object size ABI compatibility.");
         }
 
-        // Compare member fields by byte offset & detect shifted member offsets
+        // 2) Per-Slot Primary VTable Comparison (Added, Removed, Reordered, ThunkChanged, ImplementationChanged)
+        const VTableInfo* old_vt = find_primary_vtable(baseline, *old_cls);
+        const VTableInfo* new_vt = find_primary_vtable(updated, new_cls);
+        bool vtable_mutated = false;
+
+        if (old_vt && new_vt) {
+            const size_t old_n = old_vt->methods.size();
+            const size_t new_n = new_vt->methods.size();
+            const size_t common_n = std::min(old_n, new_n);
+
+            // Precompute pairwise slot CFG similarity matrix for reorder detection
+            std::vector<std::vector<double>> slot_sim(old_n, std::vector<double>(new_n, 0.0));
+            for (size_t i = 0; i < old_n; ++i) {
+                const auto* fna = baseline.model.find_function(old_vt->methods[i].target_rva);
+                for (size_t j = 0; j < new_n; ++j) {
+                    const auto* fnb = updated.model.find_function(new_vt->methods[j].target_rva);
+                    if (fna && fnb) {
+                        slot_sim[i][j] = CFGAnalyzer::compute_function_similarity(*fna, *fnb);
+                    }
+                }
+            }
+
+            bool detected_reorder = false;
+            for (size_t s = 0; s < common_n; ++s) {
+                const auto& om = old_vt->methods[s];
+                const auto& nm = new_vt->methods[s];
+                const double same_sim = slot_sim[s][s];
+
+                VTableSlotDiff sd;
+                sd.slot_index = static_cast<uint32_t>(s);
+                sd.matched_new_slot = static_cast<uint32_t>(s);
+                sd.old_target_rva = om.target_rva;
+                sd.new_target_rva = nm.target_rva;
+                sd.old_this_adjust = om.this_adjust_offset;
+                sd.new_this_adjust = nm.this_adjust_offset;
+                sd.cfg_similarity = same_sim;
+
+                // Check adjustor thunk / this-pointer offset change
+                if (om.is_adjustor_thunk != nm.is_adjustor_thunk || om.this_adjust_offset != nm.this_adjust_offset) {
+                    sd.kind = VTableSlotDiffKind::ThunkChanged;
+                    sd.summary = "vslot#" + std::to_string(s) + " adjustor thunk changed (this_adjust " +
+                                 std::to_string(om.this_adjust_offset) + " -> " + std::to_string(nm.this_adjust_offset) + ")";
+                    has_confirmed_abi_break = true;
+                    vtable_mutated = true;
+                    cd.breaking_reasons.push_back(sd.summary);
+                    cd.vtable_slot_diffs.push_back(std::move(sd));
+                    continue;
+                }
+
+                // Check for slot reordering: old slot s matches another slot j != s far better than slot s
+                size_t best_j = s;
+                double best_j_sim = same_sim;
+                for (size_t j = 0; j < new_n; ++j) {
+                    if (j != s && slot_sim[s][j] > best_j_sim) {
+                        best_j_sim = slot_sim[s][j];
+                        best_j = j;
+                    }
+                }
+                if (best_j != s && best_j_sim >= 0.85 && best_j_sim > same_sim + 0.15) {
+                    sd.kind = VTableSlotDiffKind::Reordered;
+                    sd.matched_new_slot = static_cast<uint32_t>(best_j);
+                    sd.cfg_similarity = best_j_sim;
+                    sd.summary = "vslot#" + std::to_string(s) + " reordered -> vslot#" + std::to_string(best_j) +
+                                 " (CFG match " + std::to_string(static_cast<int>(best_j_sim * 100.0 + 0.5)) +
+                                 "% vs " + std::to_string(static_cast<int>(same_sim * 100.0 + 0.5)) + "% in-place)";
+                    has_confirmed_abi_break = true;
+                    vtable_mutated = true;
+                    detected_reorder = true;
+                    cd.breaking_reasons.push_back(sd.summary);
+                    cd.vtable_slot_diffs.push_back(std::move(sd));
+                    continue;
+                }
+
+                // Check for in-place virtual method implementation change (non-ABI-breaking)
+                const auto* fna = baseline.model.find_function(om.target_rva);
+                const auto* fnb = updated.model.find_function(nm.target_rva);
+                const bool impl_changed =
+                    (same_sim < 0.95) ||
+                    (fna && fnb && (fna->basic_block_count != fnb->basic_block_count ||
+                                    fna->cyclomatic_complexity != fnb->cyclomatic_complexity));
+                if (impl_changed) {
+                    sd.kind = VTableSlotDiffKind::ImplementationChanged;
+                    sd.summary = "vslot#" + std::to_string(s) + " implementation changed (CFG similarity " +
+                                 std::to_string(static_cast<int>(same_sim * 100.0 + 0.5)) + "%)";
+                    cd.vtable_slot_diffs.push_back(std::move(sd));
+                }
+            }
+
+            if (new_n > old_n) {
+                has_confirmed_abi_break = true;
+                vtable_mutated = true;
+                for (size_t s = old_n; s < new_n; ++s) {
+                    VTableSlotDiff sd;
+                    sd.slot_index = static_cast<uint32_t>(s);
+                    sd.matched_new_slot = static_cast<uint32_t>(s);
+                    sd.kind = VTableSlotDiffKind::Added;
+                    sd.new_target_rva = new_vt->methods[s].target_rva;
+                    sd.summary = "vslot#" + std::to_string(s) + " added @ " + format_rva_hex(sd.new_target_rva);
+                    cd.vtable_slot_diffs.push_back(std::move(sd));
+                }
+            } else if (old_n > new_n) {
+                has_confirmed_abi_break = true;
+                vtable_mutated = true;
+                for (size_t s = new_n; s < old_n; ++s) {
+                    VTableSlotDiff sd;
+                    sd.slot_index = static_cast<uint32_t>(s);
+                    sd.kind = VTableSlotDiffKind::Removed;
+                    sd.old_target_rva = old_vt->methods[s].target_rva;
+                    sd.summary = "vslot#" + std::to_string(s) + " removed (formerly @ " + format_rva_hex(sd.old_target_rva) + ")";
+                    cd.vtable_slot_diffs.push_back(std::move(sd));
+                }
+            }
+
+            if (old_n != new_n) {
+                cd.breaking_reasons.push_back(
+                    "Primary VTable slot count changed: " + std::to_string(old_n) +
+                    " -> " + std::to_string(new_n));
+                cd.migration_advisories.push_back(
+                    "VTable Dispatch Impact: Primary virtual table changed (" + std::to_string(old_n) +
+                    " -> " + std::to_string(new_n) +
+                    " slots); audit derived class overrides and fixed-index virtual hooks >= slot #" +
+                    std::to_string(common_n) + ".");
+            }
+            if (detected_reorder) {
+                cd.migration_advisories.push_back(
+                    "VTable Reorder Impact: Virtual method slots shifted indices without changing slot count; fixed-index virtual calls/hooks will invoke the wrong method.");
+            }
+        } else if (cd.old_vtable_slots != cd.new_vtable_slots) {
+            has_confirmed_abi_break = true;
+            vtable_mutated = true;
+            cd.breaking_reasons.push_back(
+                "Primary VTable presence/slot count changed: " + std::to_string(cd.old_vtable_slots) +
+                " -> " + std::to_string(cd.new_vtable_slots));
+        }
+
+        if (vtable_mutated) {
+            ++rep.vtables_modified;
+        }
+
+        // 3) Compare member fields by byte offset & detect shifted member offsets
         std::map<uint32_t, const MemberField*> old_fields;
         std::map<uint32_t, const MemberField*> new_fields;
         for (const auto& f : old_cls->fields) old_fields[f.offset] = &f;
         for (const auto& f : new_cls.fields)  new_fields[f.offset] = &f;
 
         std::vector<std::pair<uint32_t, std::string>> added_offset_types;
-        std::vector<std::pair<uint32_t, std::string>> removed_Or_replaced_old_types;
+        std::vector<std::pair<uint32_t, std::string>> removed_or_replaced_old_types;
 
         for (const auto& [off, nf] : new_fields) {
             const std::string new_t = updated.effective_field_type(new_cls, *nf);
@@ -372,7 +668,7 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
                 fd.new_decl = new_t + " " + new_n;
                 fd.summary = "Added member at +" + format_rva_hex(off) + ": " + fd.new_decl;
                 if (cd.old_sizeof > 0 && off < cd.old_sizeof) {
-                    cd.is_abi_breaking = true;
+                    has_confirmed_abi_break = true;
                 }
                 cd.field_deltas.push_back(std::move(fd));
                 added_offset_types.emplace_back(off, new_t);
@@ -387,9 +683,9 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
                     fd.old_decl = old_t + " " + old_n;
                     fd.new_decl = new_t + " " + new_n;
                     fd.summary = "Member at +" + format_rva_hex(off) + " changed type: " + old_t + " -> " + new_t;
-                    if (oit->second->size != nf->size) cd.is_abi_breaking = true;
+                    if (oit->second->size != nf->size) has_confirmed_abi_break = true;
                     cd.field_deltas.push_back(std::move(fd));
-                    removed_Or_replaced_old_types.emplace_back(off, old_t);
+                    removed_or_replaced_old_types.emplace_back(off, old_t);
                 }
             }
         }
@@ -402,14 +698,13 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
                 fd.old_offset = off;
                 fd.old_decl = old_t + " " + old_n;
                 fd.summary = "Removed/shifted member at +" + format_rva_hex(off) + ": " + fd.old_decl;
-                cd.is_abi_breaking = true;
+                has_confirmed_abi_break = true;
                 cd.field_deltas.push_back(std::move(fd));
-                removed_Or_replaced_old_types.emplace_back(off, old_t);
+                removed_or_replaced_old_types.emplace_back(off, old_t);
             }
         }
 
-        // Emit explicit offset-shift migration hints when a displaced field reappears at a higher/lower offset
-        for (const auto& [old_off, old_t] : removed_Or_replaced_old_types) {
+        for (const auto& [old_off, old_t] : removed_or_replaced_old_types) {
             for (const auto& [new_off, new_t] : added_offset_types) {
                 if (old_t == new_t && old_off != new_off) {
                     const int32_t shift = static_cast<int32_t>(new_off) - static_cast<int32_t>(old_off);
@@ -422,7 +717,7 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
             }
         }
 
-        // Compare architectural subsystem relations
+        // 4) Compare architectural subsystem relations
         const auto old_rels = collect_class_outgoing_relations(baseline, old_cls->key, canonical_base_name);
         const auto new_rels = collect_class_outgoing_relations(updated, new_cls.key, canonical_upd_name);
         for (const auto& nr : new_rels) {
@@ -432,11 +727,25 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
             if (!new_rels.contains(orl)) cd.relation_deltas.push_back("- Dropped relationship: " + orl);
         }
 
-        const bool modified = cd.is_abi_breaking || !cd.field_deltas.empty() || !cd.relation_deltas.empty();
+        // 5) Assign Tri-State ABI Verdict
+        if (has_confirmed_abi_break) {
+            cd.abi_status = ABICompatibilityStatus::ABIBreaking;
+            cd.is_abi_breaking = true;
+            ++rep.abi_breaking_classes;
+        } else if (has_unknown_layout_evidence) {
+            cd.abi_status = ABICompatibilityStatus::Unknown;
+            cd.is_abi_breaking = false;
+            ++rep.abi_unknown_classes;
+        } else {
+            cd.abi_status = ABICompatibilityStatus::ABICompatible;
+            cd.is_abi_breaking = false;
+        }
+
+        const bool modified = cd.is_abi_breaking || !cd.field_deltas.empty() || !cd.relation_deltas.empty() ||
+                              !cd.vtable_slot_diffs.empty();
         if (modified) {
             cd.kind = DiffChangeKind::Modified;
             ++rep.classes_modified;
-            if (cd.is_abi_breaking) ++rep.abi_breaking_classes;
             cd.old_header_code = ProjectExporter::generate_header_for_class(baseline, *old_cls, hdr_opts);
             cd.new_header_code = ProjectExporter::generate_header_for_class(updated, new_cls, hdr_opts);
             cd.header_diff_lines = compute_lcs_header_diff(cd.old_header_code, cd.new_header_code);
@@ -459,9 +768,11 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
         cd.class_name = old_qname;
         cd.old_class_name = old_qname;
         cd.old_key = old_cls.key;
+        cd.match_certainty = MatchCertainty::Unmatched;
         cd.old_sizeof = baseline.effective_size(old_cls);
         cd.old_vtable_slots = primary_vtable_slot_count(baseline, old_cls);
         cd.old_confidence = old_cls.overall_confidence;
+        cd.abi_status = ABICompatibilityStatus::ABIBreaking;
         cd.is_abi_breaking = true;
         cd.breaking_reasons.push_back("Class removed from updated binary");
         cd.migration_advisories.push_back("Subsystem Removed: Remove references, pointers, and hooks targeting `" + old_qname + "`.");
@@ -625,14 +936,41 @@ BinaryEvolutionReport BinaryEvolutionDiffer::compare(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 4. Binary Compatibility Intelligence Score & Verdict (0 - 100%)
+    // -------------------------------------------------------------------------
+    const uint32_t baseline_surface = rep.classes_modified + rep.classes_unchanged + rep.classes_removed;
+    if (baseline_surface == 0) {
+        rep.compatibility_score = 100.0;
+        rep.compatibility_verdict = "No Baseline Classes to Compare";
+    } else {
+        const double break_ratio = static_cast<double>(rep.abi_breaking_classes) / static_cast<double>(baseline_surface);
+        const double vtable_penalty = std::min(25.0, static_cast<double>(rep.vtables_modified) * 6.0);
+        const double unknown_penalty = std::min(15.0, static_cast<double>(rep.abi_unknown_classes) * 2.5);
+        rep.compatibility_score = std::clamp(100.0 - (break_ratio * 75.0) - vtable_penalty - unknown_penalty, 0.0, 100.0);
+
+        if (rep.abi_breaking_classes == 0 && rep.abi_unknown_classes == 0) {
+            rep.compatibility_verdict = "ABI Compatible (Drop-In Safe)";
+        } else if (rep.abi_breaking_classes == 0 && rep.abi_unknown_classes > 0) {
+            rep.compatibility_verdict = "Unverified / Partial Evidence (No Confirmed Breaks)";
+        } else if (rep.compatibility_score >= 70.0) {
+            rep.compatibility_verdict = "Minor ABI Migration Required";
+        } else {
+            rep.compatibility_verdict = "Breaking ABI Changes Detected (SDK Rebuild Required)";
+        }
+    }
+
     return rep;
 }
 
 std::string BinaryEvolutionDiffer::format_markdown_report(const BinaryEvolutionReport& rep) {
     std::ostringstream oss;
-    oss << "# ABI Archaeologist — Binary Evolution, ABI Drift & SDK Migration Report\n\n";
+    oss << "# ABI Archaeologist — Binary Compatibility & Evolution Intelligence Report\n\n";
     oss << "- **Baseline (Version A):** `" << rep.baseline_binary << "`\n";
-    oss << "- **Updated (Version B):** `" << rep.updated_binary << "`\n\n";
+    oss << "- **Updated (Version B):** `" << rep.updated_binary << "`\n";
+    char score_buf[64];
+    std::snprintf(score_buf, sizeof(score_buf), "%.1f / 100.0", rep.compatibility_score);
+    oss << "- **Binary Compatibility Score:** **`" << score_buf << "`** — *" << rep.compatibility_verdict << "*\n\n";
 
     oss << "## 1. Executive Architecture Delta\n\n";
     oss << "| Metric | Count |\n| :--- | ---: |\n";
@@ -641,32 +979,41 @@ std::string BinaryEvolutionDiffer::format_markdown_report(const BinaryEvolutionR
     oss << "| Classes Removed | " << rep.classes_removed << " |\n";
     oss << "| Classes Unchanged | " << rep.classes_unchanged << " |\n";
     if (rep.nortti_cfg_matched_classes > 0) {
-        oss << "| `/GR-` Classes Matched via CFG + VTable | " << rep.nortti_cfg_matched_classes << " |\n";
+        oss << "| `/GR-` Classes Matched (Hungarian CFG + VTable) | " << rep.nortti_cfg_matched_classes
+            << " (" << rep.uncertain_nortti_matches << " uncertain) |\n";
     }
-    oss << "| ABI-Breaking Class Changes | **" << rep.abi_breaking_classes << "** |\n";
+    oss << "| Confirmed ABI-Breaking Classes | **" << rep.abi_breaking_classes << "** |\n";
+    oss << "| Unknown-Verdict Classes (Insufficient Layout Evidence) | " << rep.abi_unknown_classes << " |\n";
     oss << "| Modified VTables | " << rep.vtables_modified << " |\n";
     oss << "| Functions Added / Modified / Removed | "
         << rep.functions_added << " / " << rep.functions_modified << " / " << rep.functions_removed << " |\n\n";
 
-    oss << "## 2. Class Layout Drift, SDK Migration Impact & Header Diffs\n\n";
+    oss << "## 2. Class Layout Drift, VTable Slot Analysis, SDK Migration Impact & Header Diffs\n\n";
     bool any_cls_change = false;
     for (const auto& cd : rep.class_diffs) {
-        if (cd.kind == DiffChangeKind::Unchanged) continue;
+        if (cd.kind == DiffChangeKind::Unchanged && cd.abi_status != ABICompatibilityStatus::Unknown) continue;
         any_cls_change = true;
         const char* badge = cd.kind == DiffChangeKind::Added ? "[ADDED]"
                           : cd.kind == DiffChangeKind::Removed ? "[REMOVED]"
-                          : (cd.is_abi_breaking ? "[MODIFIED — ABI BREAKING]" : "[MODIFIED]");
+                          : (cd.abi_status == ABICompatibilityStatus::ABIBreaking ? "[MODIFIED — ABI BREAKING]"
+                             : (cd.abi_status == ABICompatibilityStatus::Unknown ? "[UNKNOWN ABI STATUS]" : "[MODIFIED — ABI COMPATIBLE]"));
         oss << "### " << badge << " `" << cd.class_name << "`\n";
-        oss << "- **Match Strategy:** " << cd.match_method << "\n";
+        oss << "- **Match Strategy:** " << cd.match_method << " (`" << format_match_certainty(cd.match_certainty) << "`)\n";
+        oss << "- **ABI Verdict:** **" << format_abi_compatibility_status(cd.abi_status) << "**\n";
         if (cd.kind == DiffChangeKind::Added) {
             oss << "- New `sizeof`: `" << format_rva_hex(cd.new_sizeof) << "` | VTable slots: `" << cd.new_vtable_slots << "`\n";
         } else if (cd.kind == DiffChangeKind::Removed) {
             oss << "- Former `sizeof`: `" << format_rva_hex(cd.old_sizeof) << "` | VTable slots: `" << cd.old_vtable_slots << "`\n";
         } else {
-            oss << "- `sizeof`: `" << format_rva_hex(cd.old_sizeof) << "` -> `" << format_rva_hex(cd.new_sizeof)
+            oss << "- `sizeof`: `" << (cd.old_sizeof ? format_rva_hex(cd.old_sizeof) : std::string("UNKNOWN"))
+                << "` -> `" << (cd.new_sizeof ? format_rva_hex(cd.new_sizeof) : std::string("UNKNOWN"))
                 << "` | VTable slots: `" << cd.old_vtable_slots << "` -> `" << cd.new_vtable_slots << "`\n";
             for (const auto& br : cd.breaking_reasons) oss << "- **ABI Break:** " << br << "\n";
+            for (const auto& cn : cd.compatibility_notes) oss << "- **Evidence Note:** " << cn << "\n";
             for (const auto& ma : cd.migration_advisories) oss << "- **Migration Impact:** " << ma << "\n";
+            for (const auto& vs : cd.vtable_slot_diffs) {
+                oss << "- **VTable [" << format_vtable_slot_diff_kind(vs.kind) << "]:** " << vs.summary << "\n";
+            }
             for (const auto& fd : cd.field_deltas) oss << "- " << fd.summary << "\n";
             for (const auto& rd : cd.relation_deltas) oss << "- " << rd << "\n";
         }
@@ -720,16 +1067,20 @@ std::string BinaryEvolutionDiffer::format_markdown_report(const BinaryEvolutionR
 
 std::string BinaryEvolutionDiffer::to_json_string(const BinaryEvolutionReport& rep) {
     nlohmann::json j;
-    j["schema"] = "abi_archaeologist_evolution_v2";
+    j["schema"] = "abi_archaeologist_evolution_v3";
     j["baseline_binary"] = rep.baseline_binary;
     j["updated_binary"] = rep.updated_binary;
+    j["compatibility_score"] = rep.compatibility_score;
+    j["compatibility_verdict"] = rep.compatibility_verdict;
     j["summary"] = {
         {"classes_added", rep.classes_added},
         {"classes_modified", rep.classes_modified},
         {"classes_removed", rep.classes_removed},
         {"classes_unchanged", rep.classes_unchanged},
         {"nortti_cfg_matched_classes", rep.nortti_cfg_matched_classes},
+        {"uncertain_nortti_matches", rep.uncertain_nortti_matches},
         {"abi_breaking_classes", rep.abi_breaking_classes},
+        {"abi_unknown_classes", rep.abi_unknown_classes},
         {"vtables_modified", rep.vtables_modified},
         {"functions_added", rep.functions_added},
         {"functions_modified", rep.functions_modified},
@@ -738,21 +1089,38 @@ std::string BinaryEvolutionDiffer::to_json_string(const BinaryEvolutionReport& r
 
     nlohmann::json c_arr = nlohmann::json::array();
     for (const auto& cd : rep.class_diffs) {
-        if (cd.kind == DiffChangeKind::Unchanged) continue;
+        if (cd.kind == DiffChangeKind::Unchanged && cd.abi_status != ABICompatibilityStatus::Unknown) continue;
         nlohmann::json f_arr = nlohmann::json::array();
         for (const auto& fd : cd.field_deltas) f_arr.push_back(fd.summary);
+        nlohmann::json vs_arr = nlohmann::json::array();
+        for (const auto& vs : cd.vtable_slot_diffs) {
+            vs_arr.push_back({
+                {"slot_index", vs.slot_index},
+                {"matched_new_slot", vs.matched_new_slot},
+                {"kind", format_vtable_slot_diff_kind(vs.kind)},
+                {"old_target_rva", format_rva_hex(vs.old_target_rva)},
+                {"new_target_rva", format_rva_hex(vs.new_target_rva)},
+                {"cfg_similarity", vs.cfg_similarity},
+                {"summary", vs.summary}
+            });
+        }
         c_arr.push_back({
             {"class_name", cd.class_name},
             {"match_method", cd.match_method},
+            {"match_certainty", format_match_certainty(cd.match_certainty)},
             {"match_similarity", cd.match_similarity},
-            {"change", cd.kind == DiffChangeKind::Added ? "added" : (cd.kind == DiffChangeKind::Removed ? "removed" : "modified")},
+            {"match_ambiguity_margin", cd.match_ambiguity_margin},
+            {"change", cd.kind == DiffChangeKind::Added ? "added" : (cd.kind == DiffChangeKind::Removed ? "removed" : (cd.kind == DiffChangeKind::Modified ? "modified" : "unchanged"))},
             {"old_sizeof", cd.old_sizeof},
             {"new_sizeof", cd.new_sizeof},
             {"old_vtable_slots", cd.old_vtable_slots},
             {"new_vtable_slots", cd.new_vtable_slots},
+            {"abi_status", format_abi_compatibility_status(cd.abi_status)},
             {"abi_breaking", cd.is_abi_breaking},
             {"breaking_reasons", cd.breaking_reasons},
+            {"compatibility_notes", cd.compatibility_notes},
             {"migration_advisories", cd.migration_advisories},
+            {"vtable_slot_diffs", vs_arr},
             {"field_deltas", f_arr},
             {"relation_deltas", cd.relation_deltas}
         });
