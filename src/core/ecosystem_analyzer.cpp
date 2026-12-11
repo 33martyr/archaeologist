@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -18,10 +19,20 @@ namespace archaeologist {
 std::string format_cross_module_link_kind(CrossModuleLinkKind kind) {
     switch (kind) {
         case CrossModuleLinkKind::ImportExportSymbol:     return "PE Import -> Export";
+        case CrossModuleLinkKind::DelayImportSymbol:      return "PE Delay-Import -> Export";
+        case CrossModuleLinkKind::DynamicImportSymbol:    return "Dynamic GetProcAddress -> Export";
         case CrossModuleLinkKind::UserToKernelDeviceLink: return "User -> Kernel Device Symlink";
-        case CrossModuleLinkKind::UserToKernelIoctl:      return "User DeviceIoControl -> Driver IOCTL";
+        case CrossModuleLinkKind::UserToKernelIoctl:      return "User IOCTL Call -> Driver Handler";
     }
     return "Cross-Module Link";
+}
+
+std::string format_link_certainty(LinkCertainty certainty) {
+    switch (certainty) {
+        case LinkCertainty::Confirmed: return "Confirmed";
+        case LinkCertainty::Possible:  return "Possible";
+    }
+    return "Possible";
 }
 
 namespace {
@@ -31,8 +42,30 @@ std::string lower_ascii(std::string s) {
     return s;
 }
 
+// Canonicalize x86/x64 general-purpose register to its 64-bit architectural group index (0..15), or -1
+int canonical_gpr(ZydisRegister r) {
+    switch (r) {
+        case ZYDIS_REGISTER_AL: case ZYDIS_REGISTER_AX: case ZYDIS_REGISTER_EAX: case ZYDIS_REGISTER_RAX: return 0;
+        case ZYDIS_REGISTER_CL: case ZYDIS_REGISTER_CX: case ZYDIS_REGISTER_ECX: case ZYDIS_REGISTER_RCX: return 1;
+        case ZYDIS_REGISTER_DL: case ZYDIS_REGISTER_DX: case ZYDIS_REGISTER_EDX: case ZYDIS_REGISTER_RDX: return 2;
+        case ZYDIS_REGISTER_BL: case ZYDIS_REGISTER_BX: case ZYDIS_REGISTER_EBX: case ZYDIS_REGISTER_RBX: return 3;
+        case ZYDIS_REGISTER_SPL: case ZYDIS_REGISTER_SP: case ZYDIS_REGISTER_ESP: case ZYDIS_REGISTER_RSP: return 4;
+        case ZYDIS_REGISTER_BPL: case ZYDIS_REGISTER_BP: case ZYDIS_REGISTER_EBP: case ZYDIS_REGISTER_RBP: return 5;
+        case ZYDIS_REGISTER_SIL: case ZYDIS_REGISTER_SI: case ZYDIS_REGISTER_ESI: case ZYDIS_REGISTER_RSI: return 6;
+        case ZYDIS_REGISTER_DIL: case ZYDIS_REGISTER_DI: case ZYDIS_REGISTER_EDI: case ZYDIS_REGISTER_RDI: return 7;
+        case ZYDIS_REGISTER_R8B: case ZYDIS_REGISTER_R8W: case ZYDIS_REGISTER_R8D: case ZYDIS_REGISTER_R8: return 8;
+        case ZYDIS_REGISTER_R9B: case ZYDIS_REGISTER_R9W: case ZYDIS_REGISTER_R9D: case ZYDIS_REGISTER_R9: return 9;
+        case ZYDIS_REGISTER_R10B: case ZYDIS_REGISTER_R10W: case ZYDIS_REGISTER_R10D: case ZYDIS_REGISTER_R10: return 10;
+        case ZYDIS_REGISTER_R11B: case ZYDIS_REGISTER_R11W: case ZYDIS_REGISTER_R11D: case ZYDIS_REGISTER_R11: return 11;
+        case ZYDIS_REGISTER_R12B: case ZYDIS_REGISTER_R12W: case ZYDIS_REGISTER_R12D: case ZYDIS_REGISTER_R12: return 12;
+        case ZYDIS_REGISTER_R13B: case ZYDIS_REGISTER_R13W: case ZYDIS_REGISTER_R13D: case ZYDIS_REGISTER_R13: return 13;
+        case ZYDIS_REGISTER_R14B: case ZYDIS_REGISTER_R14W: case ZYDIS_REGISTER_R14D: case ZYDIS_REGISTER_R14: return 14;
+        case ZYDIS_REGISTER_R15B: case ZYDIS_REGISTER_R15W: case ZYDIS_REGISTER_R15D: case ZYDIS_REGISTER_R15: return 15;
+        default: return -1;
+    }
+}
+
 std::string extract_device_leaf(const std::string& raw_path) {
-    // Normalizes `\\.\SampleGuardDrv`, `\??\SampleGuardDrv`, `\DosDevices\SampleGuardDrv`, `\Device\SampleGuardDrv` -> `sampleguarddrv`
     const std::string prefixes[] = {"\\\\.\\", "\\??\\", "\\DosDevices\\", "\\Device\\", "\\GLOBAL??\\"};
     for (const auto& pre : prefixes) {
         if (raw_path.size() > pre.size()) {
@@ -67,6 +100,9 @@ struct UserIoctlCallSite {
     uint32_t ioctl_code = 0;
     uint32_t func_rva = 0;
     uint32_t call_rva = 0;
+    std::string api_name;
+    std::string recovery_trail;
+    double confidence = 0.90;
 };
 
 struct UserDeviceStringSite {
@@ -76,12 +112,24 @@ struct UserDeviceStringSite {
     uint32_t func_rva = 0;
 };
 
-// Scans a user-mode PE for `\\.\<Device>` strings (ASCII & UTF-16LE) AND `DeviceIoControl(..., dwIoControlCode, ...)` call sites!
+struct DynamicApiResolveSite {
+    std::string proc_name;
+    uint32_t func_rva = 0;
+    uint32_t call_rva = 0;
+    uint32_t string_rva = 0;
+};
+
+// API-aware register & stack-slot dataflow tracker for:
+// - `DeviceIoControl` (x64 EDX/RDX; x86 2nd stack push)
+// - `NtDeviceIoControlFile` / `ZwDeviceIoControlFile` (x64 6th arg [rsp+0x28]; x86 6th stack push)
+// - `GetProcAddress` (x64 RDX -> ASCII string RVA; x86 2nd stack push -> ASCII string VA)
+// - Win32 `\\.\<Device>` path references (ASCII & UTF-16LE)
 void harvest_user_mode_driver_interactions(
     const PEImage& pe,
     const AnalysisSession& session,
     std::vector<UserDeviceStringSite>& out_dev_strings,
     std::vector<UserIoctlCallSite>& out_ioctl_calls,
+    std::vector<DynamicApiResolveSite>& out_dynamic_resolves,
     std::unordered_map<uint32_t, uint32_t>& out_first_import_callsite_by_iat) {
     const auto& raw = pe.raw_bytes();
 
@@ -128,7 +176,7 @@ void harvest_user_mode_driver_interactions(
         }
     }
 
-    // 2. Zydis scan over discovered functions for import call sites & `mov edx, <IOCTL>; call DeviceIoControl`
+    // 2. Zydis API-aware dataflow scan across discovered functions
     ZydisDecoder dec{};
     if (pe.is_64bit()) {
         ZydisDecoderInit(&dec, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
@@ -138,24 +186,23 @@ void harvest_user_mode_driver_interactions(
 
     for (const auto& fn : session.model.functions) {
         uint32_t cur = fn.rva;
-        const uint32_t limit = std::min(fn.end_rva > fn.rva ? fn.end_rva : (fn.rva + 0x350u), fn.rva + 0x500u);
-        std::optional<uint32_t> pending_edx_ioctl;
+        const uint32_t limit = std::min(fn.end_rva > fn.rva ? fn.end_rva : (fn.rva + 0x800u), fn.rva + 0x2000u);
 
-        for (int step = 0; step < 240 && cur < limit; ++step) {
+        // Rolling intra-procedural register & stack-slot constant/string-RVA state
+        std::unordered_map<int, uint32_t> reg_imm;
+        std::unordered_map<int, uint32_t> reg_str_rva;
+        std::unordered_map<int64_t, uint32_t> rsp_slot_imm; // [rsp + disp] -> imm32
+        std::vector<std::optional<uint32_t>> x86_push_imm;  // Most-recent PUSH at back()
+        std::vector<std::optional<uint32_t>> x86_push_str;  // Most-recent PUSH string RVA at back()
+
+        for (int step = 0; step < 600 && cur < limit; ++step) {
             const uint8_t* p = pe.ptr_at_rva(cur, 1);
             if (!p) break;
             ZydisDecodedInstruction insn{};
             ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT]{};
             if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, p, std::min<size_t>(16, limit - cur), &insn, ops))) break;
 
-            // Track Win64 2nd argument (`EDX` = `dwIoControlCode` in `DeviceIoControl` / `R10`/`R11`/6th stack arg in `NtDeviceIoControlFile`)
-            if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2 &&
-                ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-                (ops[0].reg.value == ZYDIS_REGISTER_EDX || ops[0].reg.value == ZYDIS_REGISTER_RDX) &&
-                ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
-                pending_edx_ioctl = static_cast<uint32_t>(ops[1].imm.value.u);
-            }
-
+            // Track RIP-relative string xrefs (Win32 device paths & GetProcAddress symbol names)
             for (uint8_t oi = 0; oi < insn.operand_count_visible; ++oi) {
                 const auto& op = ops[oi];
                 if (op.type == ZYDIS_OPERAND_TYPE_MEMORY && op.mem.base == ZYDIS_REGISTER_RIP) {
@@ -171,6 +218,100 @@ void harvest_user_mode_driver_interactions(
                 }
             }
 
+            // Update register / stack-slot dataflow state
+            if (insn.mnemonic == ZYDIS_MNEMONIC_LEA && insn.operand_count_visible == 2 &&
+                ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[1].mem.base == ZYDIS_REGISTER_RIP) {
+                const int dst_r = canonical_gpr(ops[0].reg.value);
+                if (dst_r >= 0) {
+                    reg_imm.erase(dst_r);
+                    ZyanU64 va = 0;
+                    if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[1], pe.image_base() + cur, &va))) {
+                        if (auto rva = pe.va_to_rva(va)) {
+                            reg_str_rva[dst_r] = *rva;
+                        }
+                    }
+                }
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_MOV && insn.operand_count_visible == 2) {
+                if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                    const int dst_r = canonical_gpr(ops[0].reg.value);
+                    if (dst_r >= 0) {
+                        if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                            reg_imm[dst_r] = static_cast<uint32_t>(ops[1].imm.value.u);
+                            if (!pe.is_64bit()) {
+                                if (auto srva = pe.va_to_rva(ops[1].imm.value.u)) {
+                                    reg_str_rva[dst_r] = *srva;
+                                } else {
+                                    reg_str_rva.erase(dst_r);
+                                }
+                            } else {
+                                reg_str_rva.erase(dst_r);
+                            }
+                        } else if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                            const int src_r = canonical_gpr(ops[1].reg.value);
+                            if (src_r >= 0 && reg_imm.contains(src_r)) {
+                                reg_imm[dst_r] = reg_imm[src_r];
+                            } else {
+                                reg_imm.erase(dst_r);
+                            }
+                            if (src_r >= 0 && reg_str_rva.contains(src_r)) {
+                                reg_str_rva[dst_r] = reg_str_rva[src_r];
+                            } else {
+                                reg_str_rva.erase(dst_r);
+                            }
+                        } else {
+                            reg_imm.erase(dst_r);
+                            reg_str_rva.erase(dst_r);
+                        }
+                    }
+                } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                           (ops[0].mem.base == ZYDIS_REGISTER_RSP || ops[0].mem.base == ZYDIS_REGISTER_ESP)) {
+                    const int64_t disp = ops[0].mem.disp.has_displacement ? ops[0].mem.disp.value : 0;
+                    if (ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                        rsp_slot_imm[disp] = static_cast<uint32_t>(ops[1].imm.value.u);
+                    } else if (ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                        const int src_r = canonical_gpr(ops[1].reg.value);
+                        if (src_r >= 0 && reg_imm.contains(src_r)) {
+                            rsp_slot_imm[disp] = reg_imm[src_r];
+                        } else {
+                            rsp_slot_imm.erase(disp);
+                        }
+                    } else {
+                        rsp_slot_imm.erase(disp);
+                    }
+                }
+            } else if (insn.mnemonic == ZYDIS_MNEMONIC_XOR && insn.operand_count_visible == 2 &&
+                       ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                       ops[0].reg.value == ops[1].reg.value) {
+                const int dst_r = canonical_gpr(ops[0].reg.value);
+                if (dst_r >= 0) {
+                    reg_imm[dst_r] = 0u;
+                    reg_str_rva.erase(dst_r);
+                }
+            } else if (!pe.is_64bit() && insn.mnemonic == ZYDIS_MNEMONIC_PUSH && insn.operand_count_visible == 1) {
+                if (ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                    const uint32_t imm = static_cast<uint32_t>(ops[0].imm.value.u);
+                    x86_push_imm.push_back(imm);
+                    x86_push_str.push_back(pe.va_to_rva(imm));
+                } else if (ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                    const int src_r = canonical_gpr(ops[0].reg.value);
+                    x86_push_imm.push_back((src_r >= 0 && reg_imm.contains(src_r))
+                                               ? std::optional<uint32_t>(reg_imm[src_r])
+                                               : std::nullopt);
+                    x86_push_str.push_back((src_r >= 0 && reg_str_rva.contains(src_r))
+                                               ? std::optional<uint32_t>(reg_str_rva[src_r])
+                                               : std::nullopt);
+                } else {
+                    x86_push_imm.push_back(std::nullopt);
+                    x86_push_str.push_back(std::nullopt);
+                }
+                if (x86_push_imm.size() > 16) {
+                    x86_push_imm.erase(x86_push_imm.begin());
+                    x86_push_str.erase(x86_push_str.begin());
+                }
+            }
+
+            // Evaluate CALL / tail-JMP to imported APIs
             if ((insn.mnemonic == ZYDIS_MNEMONIC_CALL || insn.mnemonic == ZYDIS_MNEMONIC_JMP) &&
                 insn.operand_count_visible >= 1) {
                 uint32_t target_rva = 0;
@@ -184,20 +325,88 @@ void harvest_user_mode_driver_interactions(
                     if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&insn, &ops[0], pe.image_base() + cur, &va))) {
                         target_rva = pe.va_to_rva(va).value_or(0);
                     }
+                } else if (!pe.is_64bit() && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                           ops[0].mem.base == ZYDIS_REGISTER_NONE && ops[0].mem.disp.has_displacement) {
+                    target_rva = pe.va_to_rva(static_cast<uint64_t>(ops[0].mem.disp.value)).value_or(0);
                 }
+
                 if (target_rva != 0) {
                     if (const auto* imp = pe.resolve_import_target(target_rva)) {
                         if (!out_first_import_callsite_by_iat.contains(imp->iat_rva)) {
                             out_first_import_callsite_by_iat[imp->iat_rva] = cur;
                         }
-                        if ((imp->function_name == "DeviceIoControl" || imp->function_name == "NtDeviceIoControlFile" ||
-                             imp->function_name == "ZwDeviceIoControlFile") && pending_edx_ioctl.has_value()) {
-                            out_ioctl_calls.push_back(UserIoctlCallSite{*pending_edx_ioctl, fn.rva, cur});
+
+                        // API-aware IOCTL argument recovery:
+                        if (imp->function_name == "DeviceIoControl") {
+                            if (pe.is_64bit()) {
+                                if (auto it = reg_imm.find(2 /* RDX/EDX */); it != reg_imm.end() && it->second > 0xFFFFu) {
+                                    out_ioctl_calls.push_back(UserIoctlCallSite{
+                                        it->second, fn.rva, cur, "DeviceIoControl",
+                                        "x64 arg2 via EDX/RDX dataflow", 0.94});
+                                }
+                            } else {
+                                // x86 stdcall: args pushed right-to-left -> arg2 is 2nd from top (back() - 1)
+                                if (x86_push_imm.size() >= 2 && x86_push_imm[x86_push_imm.size() - 2].has_value()) {
+                                    const uint32_t code = *x86_push_imm[x86_push_imm.size() - 2];
+                                    if (code > 0xFFFFu) {
+                                        out_ioctl_calls.push_back(UserIoctlCallSite{
+                                            code, fn.rva, cur, "DeviceIoControl",
+                                            "x86 arg2 via stdcall stack push", 0.92});
+                                    }
+                                }
+                            }
+                        } else if (imp->function_name == "NtDeviceIoControlFile" ||
+                                   imp->function_name == "ZwDeviceIoControlFile") {
+                            // NTSTATUS NtDeviceIoControlFile(
+                            //   1: FileHandle (RCX), 2: Event (RDX), 3: ApcRoutine (R8), 4: ApcContext (R9),
+                            //   5: IoStatusBlock ([rsp+0x20]), 6: IoControlCode ([rsp+0x28]), ...
+                            // )
+                            if (pe.is_64bit()) {
+                                if (auto it = rsp_slot_imm.find(0x28); it != rsp_slot_imm.end() && it->second > 0xFFFFu) {
+                                    out_ioctl_calls.push_back(UserIoctlCallSite{
+                                        it->second, fn.rva, cur, imp->function_name,
+                                        "x64 arg6 via [rsp+0x28] stack-slot dataflow", 0.93});
+                                }
+                            } else {
+                                // x86 stdcall: arg6 is 6th from top (back() - 5)
+                                if (x86_push_imm.size() >= 6 && x86_push_imm[x86_push_imm.size() - 6].has_value()) {
+                                    const uint32_t code = *x86_push_imm[x86_push_imm.size() - 6];
+                                    if (code > 0xFFFFu) {
+                                        out_ioctl_calls.push_back(UserIoctlCallSite{
+                                            code, fn.rva, cur, imp->function_name,
+                                            "x86 arg6 via stdcall stack push", 0.91});
+                                    }
+                                }
+                            }
+                        } else if (imp->function_name == "GetProcAddress") {
+                            std::optional<uint32_t> sym_str_rva;
+                            if (pe.is_64bit()) {
+                                if (auto it = reg_str_rva.find(2 /* RDX */); it != reg_str_rva.end()) {
+                                    sym_str_rva = it->second;
+                                }
+                            } else if (x86_push_str.size() >= 2) {
+                                sym_str_rva = x86_push_str[x86_push_str.size() - 2];
+                            }
+                            if (sym_str_rva) {
+                                if (auto sym_name = pe.read_cstring(*sym_str_rva, 128);
+                                    sym_name && sym_name->size() >= 3) {
+                                    out_dynamic_resolves.push_back(DynamicApiResolveSite{
+                                        *sym_name, fn.rva, cur, *sym_str_rva});
+                                }
+                            }
                         }
                     }
                 }
+
                 if (insn.mnemonic == ZYDIS_MNEMONIC_CALL) {
-                    pending_edx_ioctl.reset();
+                    // Clobber volatile registers & x86 stdcall stack history across calls
+                    for (int vr : {0, 1, 2, 8, 9, 10, 11}) {
+                        reg_imm.erase(vr);
+                        reg_str_rva.erase(vr);
+                    }
+                    rsp_slot_imm.clear();
+                    x86_push_imm.clear();
+                    x86_push_str.clear();
                 }
             }
 
@@ -272,9 +481,10 @@ bool EcosystemAnalyzer::analyze_modules(
         bundles.push_back(std::move(b));
     }
 
-    // Index kernel driver device symlinks & decoded IOCTL handlers across all loaded driver modules
-    std::unordered_map<std::string, std::pair<size_t, uint32_t>> driver_by_device_leaf; // leaf -> (bundle_idx, str_rva)
-    std::unordered_map<uint32_t, std::pair<size_t, DecodedIoctl>> driver_by_ioctl_code; // ioctl -> (bundle_idx, ioctl)
+    // Index kernel driver device symlinks, decoded IOCTL handlers & exported symbol names across all modules
+    std::unordered_map<std::string, std::pair<size_t, uint32_t>> driver_by_device_leaf;
+    std::unordered_map<uint32_t, std::pair<size_t, DecodedIoctl>> driver_by_ioctl_code;
+    std::unordered_map<std::string, std::pair<size_t, uint32_t>> export_by_name;
 
     for (size_t bi = 0; bi < bundles.size(); ++bi) {
         const auto& drv = bundles[bi]->session.model.security.driver;
@@ -287,6 +497,11 @@ bool EcosystemAnalyzer::analyze_modules(
         for (const auto& io : drv.ioctls) {
             driver_by_ioctl_code[io.ioctl_code] = {bi, io};
         }
+        for (const auto& exp : bundles[bi]->pipeline.pe_image().exports()) {
+            if (!exp.name.empty()) {
+                export_by_name[exp.name] = {bi, exp.rva};
+            }
+        }
     }
 
     std::set<std::string> external_deps;
@@ -298,10 +513,12 @@ bool EcosystemAnalyzer::analyze_modules(
 
         std::vector<UserDeviceStringSite> dev_strings;
         std::vector<UserIoctlCallSite> ioctl_calls;
+        std::vector<DynamicApiResolveSite> dynamic_resolves;
         std::unordered_map<uint32_t, uint32_t> callsite_by_iat;
-        harvest_user_mode_driver_interactions(pe, src.session, dev_strings, ioctl_calls, callsite_by_iat);
+        harvest_user_mode_driver_interactions(
+            pe, src.session, dev_strings, ioctl_calls, dynamic_resolves, callsite_by_iat);
 
-        // 1. PE Import -> Export Bindings
+        // 1. PE Import & Delay-Import -> Export Bindings (Confirmed)
         for (const auto& [iat_rva, imp] : pe.imports_by_iat_rva()) {
             const std::string target_mod_lower = lower_ascii(imp.module_name);
             auto tit = bundle_by_lower_name.find(target_mod_lower);
@@ -333,21 +550,48 @@ bool EcosystemAnalyzer::analyze_modules(
 
             const uint32_t src_site = callsite_by_iat.contains(iat_rva) ? callsite_by_iat[iat_rva] : iat_rva;
             CrossModuleLink link;
-            link.kind = CrossModuleLinkKind::ImportExportSymbol;
+            link.kind = imp.is_delayed ? CrossModuleLinkKind::DelayImportSymbol
+                                       : CrossModuleLinkKind::ImportExportSymbol;
+            link.certainty = (dst_exp_rva != 0) ? LinkCertainty::Confirmed : LinkCertainty::Possible;
+            link.confidence = (dst_exp_rva != 0) ? 0.99 : 0.70;
             link.from_module = src.file_name;
             link.to_module = dst.file_name;
             link.artifact_name = imp.function_name;
             link.from_rva = src_site;
             link.to_rva = dst_exp_rva;
             link.target_subsystem = attributed_subsys;
-            link.evidence = src.file_name + " (" + format_rva_hex(src_site) + ") imports " +
+            link.evidence = src.file_name + " (" + format_rva_hex(src_site) + ") " +
+                            (imp.is_delayed ? "delay-imports " : "imports ") +
                             dst.file_name + "!" + imp.function_name +
                             (dst_exp_rva ? (" @ export RVA " + format_rva_hex(dst_exp_rva)) : "") +
                             (!attributed_subsys.empty() ? (" [subsystem: " + attributed_subsys + "]") : "");
             out_report.links.push_back(std::move(link));
         }
 
-        // 2. User -> Kernel Device Symbolic Link Matches (`\\.\SampleGuardDrv` -> `\DosDevices\SampleGuardDrv`)
+        // 2. Dynamic `GetProcAddress` -> Sibling Export Bindings (Possible)
+        for (const auto& dr : dynamic_resolves) {
+            auto eit = export_by_name.find(dr.proc_name);
+            if (eit != export_by_name.end() && eit->second.first != bi) {
+                const auto& dst = *bundles[eit->second.first];
+                CrossModuleLink link;
+                link.kind = CrossModuleLinkKind::DynamicImportSymbol;
+                link.certainty = LinkCertainty::Possible;
+                link.confidence = 0.78;
+                link.from_module = src.file_name;
+                link.to_module = dst.file_name;
+                link.artifact_name = dr.proc_name;
+                link.from_rva = dr.call_rva;
+                link.to_rva = eit->second.second;
+                link.target_subsystem = "Dynamically Resolved Export";
+                link.evidence = src.file_name + " calls GetProcAddress(\"" + dr.proc_name + "\") @ " +
+                                format_rva_hex(dr.call_rva) + " matching export in " + dst.file_name +
+                                " @ " + format_rva_hex(eit->second.second) +
+                                " (module handle not statically proven)";
+                out_report.links.push_back(std::move(link));
+            }
+        }
+
+        // 3. User -> Kernel Device Symbolic Link Matches (Possible until correlated with CreateFile handle)
         if (!src.session.model.security.driver.is_kernel_driver()) {
             for (const auto& ds : dev_strings) {
                 auto dit = driver_by_device_leaf.find(ds.leaf_lower);
@@ -355,6 +599,8 @@ bool EcosystemAnalyzer::analyze_modules(
                     const auto& dst = *bundles[dit->second.first];
                     CrossModuleLink link;
                     link.kind = CrossModuleLinkKind::UserToKernelDeviceLink;
+                    link.certainty = (ds.func_rva != 0) ? LinkCertainty::Confirmed : LinkCertainty::Possible;
+                    link.confidence = (ds.func_rva != 0) ? 0.88 : 0.65;
                     link.from_module = src.file_name;
                     link.to_module = dst.file_name;
                     link.artifact_name = ds.raw_string;
@@ -362,12 +608,14 @@ bool EcosystemAnalyzer::analyze_modules(
                     link.to_rva = dit->second.second;
                     link.target_subsystem = "DriverEntry / Symbolic Link";
                     link.evidence = src.file_name + " references Win32 device path \"" + ds.raw_string +
-                                    "\" (@ " + format_rva_hex(ds.string_rva) + ") exposed by kernel driver " + dst.file_name;
+                                    "\" (@ " + format_rva_hex(ds.string_rva) +
+                                    (ds.func_rva ? (", xref from fn " + format_rva_hex(ds.func_rva)) : ", unreferenced string") +
+                                    ") exposed by kernel driver " + dst.file_name;
                     out_report.links.push_back(std::move(link));
                 }
             }
 
-            // 3. User `DeviceIoControl(dwIoControlCode)` -> Kernel Driver `IRP_MJ_DEVICE_CONTROL` `CTL_CODE`
+            // 4. API-Aware User `DeviceIoControl` / `NtDeviceIoControlFile` -> Kernel `IRP_MJ_DEVICE_CONTROL` `CTL_CODE`
             for (const auto& ic : ioctl_calls) {
                 auto iit = driver_by_ioctl_code.find(ic.ioctl_code);
                 if (iit != driver_by_ioctl_code.end() && iit->second.first != bi) {
@@ -375,15 +623,17 @@ bool EcosystemAnalyzer::analyze_modules(
                     const auto& kio = iit->second.second;
                     CrossModuleLink link;
                     link.kind = CrossModuleLinkKind::UserToKernelIoctl;
+                    link.certainty = LinkCertainty::Confirmed;
+                    link.confidence = ic.confidence;
                     link.from_module = src.file_name;
                     link.to_module = dst.file_name;
                     link.artifact_name = "IOCTL " + format_rva_hex(ic.ioctl_code) + " (" + kio.transfer_method + ")";
                     link.from_rva = ic.call_rva;
                     link.to_rva = kio.handler_func_rva;
                     link.target_subsystem = "IRP_MJ_DEVICE_CONTROL";
-                    link.evidence = src.file_name + " dispatches DeviceIoControl(" + format_rva_hex(ic.ioctl_code) +
-                                    ") @ RVA " + format_rva_hex(ic.call_rva) + " -> handled by " +
-                                    dst.file_name + " IRP_MJ_DEVICE_CONTROL @ RVA " +
+                    link.evidence = src.file_name + " dispatches " + ic.api_name + "(" + format_rva_hex(ic.ioctl_code) +
+                                    ") @ RVA " + format_rva_hex(ic.call_rva) + " [" + ic.recovery_trail +
+                                    "] -> handled by " + dst.file_name + " IRP_MJ_DEVICE_CONTROL @ RVA " +
                                     format_rva_hex(kio.handler_func_rva) + " (cmp @ " + format_rva_hex(kio.cmp_insn_rva) + ")";
                     out_report.links.push_back(std::move(link));
                 }
@@ -422,8 +672,9 @@ std::string EcosystemAnalyzer::format_markdown_report(const EcosystemReport& rep
     for (size_t i = 0; i < rep.modules.size(); ++i) mod_idx[rep.modules[i].file_name] = i;
     for (const auto& l : rep.links) {
         if (mod_idx.contains(l.from_module) && mod_idx.contains(l.to_module)) {
+            const char* arrow = (l.certainty == LinkCertainty::Confirmed) ? " --> " : " -.-> ";
             oss << "    M" << mod_idx[l.from_module] << " -- \"" << l.artifact_name
-                << "\" --> M" << mod_idx[l.to_module] << "\n";
+                << "\"" << arrow << "M" << mod_idx[l.to_module] << "\n";
         }
     }
     oss << "```\n\n";
@@ -433,7 +684,10 @@ std::string EcosystemAnalyzer::format_markdown_report(const EcosystemReport& rep
         oss << "_No direct cross-module import/export or user-to-kernel IOCTL bindings detected among the supplied binaries._\n";
     } else {
         for (const auto& l : rep.links) {
-            oss << "- **[" << format_cross_module_link_kind(l.kind) << "]** `"
+            char cbuf[32];
+            std::snprintf(cbuf, sizeof(cbuf), "%d%%", static_cast<int>(l.confidence * 100.0 + 0.5));
+            oss << "- **[" << format_cross_module_link_kind(l.kind) << " | "
+                << format_link_certainty(l.certainty) << " " << cbuf << "]** `"
                 << l.from_module << "` -> `" << l.to_module << "` via **`" << l.artifact_name << "`**\n"
                 << "  - Evidence: " << l.evidence << "\n";
         }
@@ -443,7 +697,7 @@ std::string EcosystemAnalyzer::format_markdown_report(const EcosystemReport& rep
 
 std::string EcosystemAnalyzer::to_json_string(const EcosystemReport& rep) {
     nlohmann::json j;
-    j["schema"] = "abi_archaeologist_ecosystem_v1";
+    j["schema"] = "abi_archaeologist_ecosystem_v2";
 
     nlohmann::json mods = nlohmann::json::array();
     for (const auto& m : rep.modules) {
@@ -464,6 +718,8 @@ std::string EcosystemAnalyzer::to_json_string(const EcosystemReport& rep) {
     for (const auto& l : rep.links) {
         lnks.push_back({
             {"kind", format_cross_module_link_kind(l.kind)},
+            {"certainty", format_link_certainty(l.certainty)},
+            {"confidence", l.confidence},
             {"from_module", l.from_module},
             {"to_module", l.to_module},
             {"artifact", l.artifact_name},

@@ -11,11 +11,19 @@ namespace archaeologist {
 
 enum class CrossModuleLinkKind {
     ImportExportSymbol,
+    DelayImportSymbol,
+    DynamicImportSymbol,
     UserToKernelDeviceLink,
     UserToKernelIoctl
 };
 
+enum class LinkCertainty {
+    Confirmed,
+    Possible
+};
+
 std::string format_cross_module_link_kind(CrossModuleLinkKind kind);
+std::string format_link_certainty(LinkCertainty certainty);
 
 struct EcosystemModuleSummary {
     std::string file_name;
@@ -31,13 +39,15 @@ struct EcosystemModuleSummary {
 
 struct CrossModuleLink {
     CrossModuleLinkKind kind = CrossModuleLinkKind::ImportExportSymbol;
+    LinkCertainty certainty = LinkCertainty::Confirmed;
+    double confidence = 0.95;       // 0.0 - 1.0 calibrated link confidence
     std::string from_module;
     std::string to_module;
     std::string artifact_name;      // Exported symbol, "\\.\DeviceName", or "IOCTL 0x80006004"
     uint32_t from_rva = 0;          // Call-site / string-ref / IAT RVA in `from_module`
     uint32_t to_rva = 0;            // Export entrypoint / IOCTL handler RVA in `to_module`
     std::string target_subsystem;   // Attributed C++ class or WDM handler label in `to_module`
-    std::string evidence;           // Explicit RVA-backed explanation
+    std::string evidence;           // Explicit RVA-backed explanation & argument-recovery trail
 };
 
 struct EcosystemReport {

@@ -3,15 +3,19 @@
   "class_diffs": [
     {
       "abi_breaking": true,
+      "abi_status": "ABI Breaking",
       "breaking_reasons": [
         "sizeof(Engine::CEntityManager) changed: 0x28 -> 0x30"
       ],
       "change": "modified",
       "class_name": "Engine::CEntityManager",
+      "compatibility_notes": [],
       "field_deltas": [
         "Member at +0x20 changed type: int32_t -> Engine::CTelemetryService*",
         "Added member at +0x28: int32_t field_0x28"
       ],
+      "match_ambiguity_margin": 1.0,
+      "match_certainty": "Exact Symbol / RTTI",
       "match_method": "Exact RTTI / Symbol",
       "match_similarity": 1.0,
       "migration_advisories": [
@@ -25,18 +29,51 @@
       "relation_deltas": [
         "+ Gained relationship: ComposesPtr -> Engine::CTelemetryService",
         "+ Gained relationship: Constructs -> Engine::CTelemetryService"
+      ],
+      "vtable_slot_diffs": [
+        {
+          "cfg_similarity": 0.6094642857142858,
+          "kind": "Implementation Changed",
+          "matched_new_slot": 1,
+          "new_target_rva": "0x2580",
+          "old_target_rva": "0x23B0",
+          "slot_index": 1,
+          "summary": "vslot#1 implementation changed (CFG similarity 61%)"
+        },
+        {
+          "cfg_similarity": 0.8,
+          "kind": "Implementation Changed",
+          "matched_new_slot": 2,
+          "new_target_rva": "0x2500",
+          "old_target_rva": "0x2330",
+          "slot_index": 2,
+          "summary": "vslot#2 implementation changed (CFG similarity 80%)"
+        },
+        {
+          "cfg_similarity": 0.296060606060606,
+          "kind": "Implementation Changed",
+          "matched_new_slot": 3,
+          "new_target_rva": "0x2640",
+          "old_target_rva": "0x2460",
+          "slot_index": 3,
+          "summary": "vslot#3 implementation changed (CFG similarity 30%)"
+        }
       ]
     },
     {
       "abi_breaking": true,
+      "abi_status": "ABI Breaking",
       "breaking_reasons": [
         "sizeof(Engine::CPlayer) changed: 0x50 -> 0x58"
       ],
       "change": "modified",
       "class_name": "Engine::CPlayer",
+      "compatibility_notes": [],
       "field_deltas": [
         "Added member at +0x50: double field_0x50"
       ],
+      "match_ambiguity_margin": 1.0,
+      "match_certainty": "Exact Symbol / RTTI",
       "match_method": "Exact RTTI / Symbol",
       "match_similarity": 1.0,
       "migration_advisories": [
@@ -46,14 +83,38 @@
       "new_vtable_slots": 8,
       "old_sizeof": 80,
       "old_vtable_slots": 8,
-      "relation_deltas": []
+      "relation_deltas": [],
+      "vtable_slot_diffs": [
+        {
+          "cfg_similarity": 0.5686309523809524,
+          "kind": "Implementation Changed",
+          "matched_new_slot": 1,
+          "new_target_rva": "0x2740",
+          "old_target_rva": "0x2530",
+          "slot_index": 1,
+          "summary": "vslot#1 implementation changed (CFG similarity 57%)"
+        },
+        {
+          "cfg_similarity": 0.5591666666666666,
+          "kind": "Implementation Changed",
+          "matched_new_slot": 6,
+          "new_target_rva": "0x2220",
+          "old_target_rva": "0x2110",
+          "slot_index": 6,
+          "summary": "vslot#6 implementation changed (CFG similarity 56%)"
+        }
+      ]
     },
     {
       "abi_breaking": false,
+      "abi_status": "ABI Compatible",
       "breaking_reasons": [],
       "change": "added",
       "class_name": "Engine::CTelemetryService",
+      "compatibility_notes": [],
       "field_deltas": [],
+      "match_ambiguity_margin": 1.0,
+      "match_certainty": "Unmatched",
       "match_method": "Exact RTTI / Symbol",
       "match_similarity": 1.0,
       "migration_advisories": [],
@@ -61,18 +122,23 @@
       "new_vtable_slots": 3,
       "old_sizeof": 0,
       "old_vtable_slots": 0,
-      "relation_deltas": []
+      "relation_deltas": [],
+      "vtable_slot_diffs": []
     },
     {
       "abi_breaking": true,
+      "abi_status": "ABI Breaking",
       "breaking_reasons": [
         "Primary VTable slot count changed: 3 -> 4"
       ],
       "change": "modified",
       "class_name": "Engine::CWeaponSystem",
+      "compatibility_notes": [],
       "field_deltas": [
         "Member at +0x10 changed type: float -> uint64_t"
       ],
+      "match_ambiguity_margin": 1.0,
+      "match_certainty": "Exact Symbol / RTTI",
       "match_method": "Exact RTTI / Symbol",
       "match_similarity": 1.0,
       "migration_advisories": [
@@ -82,16 +148,29 @@
       "new_vtable_slots": 4,
       "old_sizeof": 24,
       "old_vtable_slots": 3,
-      "relation_deltas": []
+      "relation_deltas": [],
+      "vtable_slot_diffs": [
+        {
+          "cfg_similarity": 1.0,
+          "kind": "Added",
+          "matched_new_slot": 3,
+          "new_target_rva": "0x2470",
+          "old_target_rva": "0x0",
+          "slot_index": 3,
+          "summary": "vslot#3 added @ 0x2470"
+        }
+      ]
     }
   ],
+  "compatibility_score": 79.0,
+  "compatibility_verdict": "Minor ABI Migration Required",
   "function_diffs": [
     {
       "callee_delta": 2,
-      "cfg_similarity": 0.35250000000000004,
+      "cfg_similarity": 0.29750000000000004,
       "change": "modified",
       "evidence": [
-        "CFG: 1 -> 3 BBs (CC 1 -> 2), Instructions +13 (11 @ 0x1940 -> 24 @ 0x1990, CFG similarity 35%)",
+        "CFG: 1 -> 3 BBs (CC 1 -> 2), Instructions +13 (11 @ 0x1940 -> 24 @ 0x1990, CFG similarity 30%)",
         "+2 internal callee dependency delta",
         "New string reference: \"[EntityManager] Initialized world registry v2 + telemetry\""
       ],
@@ -109,10 +188,10 @@
     },
     {
       "callee_delta": 0,
-      "cfg_similarity": 0.8026785714285715,
+      "cfg_similarity": 0.6094642857142858,
       "change": "modified",
       "evidence": [
-        "CFG: 5 -> 7 BBs (CC 3 -> 4), Instructions +6 (35 @ 0x23B0 -> 41 @ 0x2580, CFG similarity 80%)",
+        "CFG: 5 -> 7 BBs (CC 3 -> 4), Instructions +6 (35 @ 0x23B0 -> 41 @ 0x2580, CFG similarity 61%)",
         "Behavioral role shifted: Bulk State Writer -> Virtual Dispatch / Loop"
       ],
       "new_basic_blocks": 7,
@@ -129,10 +208,10 @@
     },
     {
       "callee_delta": 0,
-      "cfg_similarity": 0.35075757575757577,
+      "cfg_similarity": 0.296060606060606,
       "change": "modified",
       "evidence": [
-        "CFG: 10 -> 5 BBs (CC 1 -> 2), Instructions +13 (8 @ 0x2460 -> 21 @ 0x2640, CFG similarity 35%)",
+        "CFG: 10 -> 5 BBs (CC 1 -> 2), Instructions +13 (8 @ 0x2460 -> 21 @ 0x2640, CFG similarity 30%)",
         "Behavioral role shifted: Field Accessor -> Virtual Dispatch / Loop"
       ],
       "new_basic_blocks": 5,
@@ -149,10 +228,10 @@
     },
     {
       "callee_delta": 0,
-      "cfg_similarity": 0.8746118012422359,
+      "cfg_similarity": 0.6641459627329191,
       "change": "modified",
       "evidence": [
-        "CFG: 3 -> 3 BBs (CC 1 -> 2), Instructions +2 (34 @ 0x19E0 -> 36 @ 0x1A80, CFG similarity 87%)"
+        "CFG: 3 -> 3 BBs (CC 1 -> 2), Instructions +2 (34 @ 0x19E0 -> 36 @ 0x1A80, CFG similarity 66%)"
       ],
       "new_basic_blocks": 3,
       "new_behavior": "Constructor",
@@ -168,10 +247,10 @@
     },
     {
       "callee_delta": 0,
-      "cfg_similarity": 0.7431547619047618,
+      "cfg_similarity": 0.5686309523809524,
       "change": "modified",
       "evidence": [
-        "CFG: 3 -> 4 BBs (CC 2 -> 3), Instructions +6 (24 @ 0x2530 -> 30 @ 0x2740, CFG similarity 74%)"
+        "CFG: 3 -> 4 BBs (CC 2 -> 3), Instructions +6 (24 @ 0x2530 -> 30 @ 0x2740, CFG similarity 57%)"
       ],
       "new_basic_blocks": 4,
       "new_behavior": "FP State Mutator",
@@ -187,7 +266,7 @@
     },
     {
       "callee_delta": 0,
-      "cfg_similarity": 0.5625,
+      "cfg_similarity": 0.5591666666666666,
       "change": "modified",
       "evidence": [
         "CFG: 10 -> 12 BBs (CC 1 -> 1), Instructions +10 (9 @ 0x2110 -> 19 @ 0x2220, CFG similarity 56%)",
@@ -301,7 +380,7 @@
       "semantic_id": "Engine::CWeaponSystem::vslot#3"
     }
   ],
-  "schema": "abi_archaeologist_evolution_v2",
+  "schema": "abi_archaeologist_evolution_v3",
   "security_deltas": {
     "capability_changes": [
       "+ New capability: [Environment & Telemetry] Reads CPU timestamp counter (high-res timing / anti-debug delta) (Executes RDTSC/RDTSCP @ RVA 0x2431)"
@@ -311,6 +390,7 @@
   },
   "summary": {
     "abi_breaking_classes": 3,
+    "abi_unknown_classes": 0,
     "classes_added": 1,
     "classes_modified": 3,
     "classes_removed": 0,
@@ -319,6 +399,7 @@
     "functions_modified": 6,
     "functions_removed": 0,
     "nortti_cfg_matched_classes": 0,
+    "uncertain_nortti_matches": 0,
     "vtables_modified": 1
   },
   "updated_binary": "SampleGameEngine_v2_stripped.dll"

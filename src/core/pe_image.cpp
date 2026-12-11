@@ -22,14 +22,6 @@ bool SectionInfo::is_writable() const {
 
 bool PEImage::load(const std::filesystem::path& path, std::string* err) {
     loaded_ = false;
-    sections_.clear();
-    relocated_rvas_.clear();
-    exports_.clear();
-    exports_by_rva_.clear();
-    imports_by_iat_rva_.clear();
-    runtime_functions_.clear();
-    pdb_path_hint_.clear();
-
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs) {
         if (err) *err = "Unable to open binary file: " + path.string();
@@ -45,6 +37,30 @@ bool PEImage::load(const std::filesystem::path& path, std::string* err) {
     ifs.seekg(0, std::ios::beg);
     if (!ifs.read(reinterpret_cast<char*>(bytes_.data()), file_size)) {
         if (err) *err = "Failed reading binary bytes.";
+        return false;
+    }
+
+    return parse_loaded_bytes(path, err);
+}
+
+bool PEImage::load_from_memory(std::vector<uint8_t> bytes, const std::string& virtual_name, std::string* err) {
+    loaded_ = false;
+    bytes_ = std::move(bytes);
+    return parse_loaded_bytes(std::filesystem::path(virtual_name), err);
+}
+
+bool PEImage::parse_loaded_bytes(const std::filesystem::path& label_path, std::string* err) {
+    loaded_ = false;
+    sections_.clear();
+    relocated_rvas_.clear();
+    exports_.clear();
+    exports_by_rva_.clear();
+    imports_by_iat_rva_.clear();
+    runtime_functions_.clear();
+    pdb_path_hint_.clear();
+
+    if (bytes_.size() < sizeof(IMAGE_DOS_HEADER)) {
+        if (err) *err = "Buffer too small to be a valid PE image.";
         return false;
     }
 
@@ -140,7 +156,7 @@ bool PEImage::load(const std::filesystem::path& path, std::string* err) {
         sections_.push_back(std::move(si));
     }
 
-    file_path_ = path;
+    file_path_ = label_path;
     loaded_ = true;
 
     if (data_dirs[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress != 0) {
@@ -154,6 +170,10 @@ bool PEImage::load(const std::filesystem::path& path, std::string* err) {
     if (data_dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress != 0) {
         parse_imports(data_dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress,
                       data_dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].Size);
+    }
+    if (data_dirs[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].VirtualAddress != 0) {
+        parse_delay_imports(data_dirs[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].VirtualAddress,
+                            data_dirs[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT].Size);
     }
     if (is_64bit_ && data_dirs[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress != 0) {
         parse_exceptions(data_dirs[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress,
@@ -425,6 +445,76 @@ void PEImage::parse_imports(uint32_t dir_rva, uint32_t dir_size) {
                     const uint32_t hint_name_rva = *thunk & 0x7FFFFFFFu;
                     ie.ordinal = read_u16(hint_name_rva).value_or(0);
                     ie.function_name = read_cstring(hint_name_rva + 2, 1024).value_or("");
+                }
+            }
+            imports_by_iat_rva_[cur_iat] = std::move(ie);
+        }
+    }
+}
+
+void PEImage::parse_delay_imports(uint32_t dir_rva, uint32_t dir_size) {
+    if (dir_size < sizeof(IMAGE_DELAYLOAD_DESCRIPTOR) || dir_rva > UINT32_MAX - dir_size) return;
+    uint32_t cur = dir_rva;
+    const uint32_t max_end = dir_rva + dir_size;
+
+    for (uint32_t mod_idx = 0; mod_idx < 1024 && cur + sizeof(IMAGE_DELAYLOAD_DESCRIPTOR) <= max_end;
+         ++mod_idx, cur += sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+        const uint8_t* p = ptr_at_rva(cur, sizeof(IMAGE_DELAYLOAD_DESCRIPTOR));
+        if (!p) break;
+        IMAGE_DELAYLOAD_DESCRIPTOR desc{};
+        std::memcpy(&desc, p, sizeof(desc));
+        if (desc.DllNameRVA == 0 && desc.ImportAddressTableRVA == 0) break;
+
+        const bool rva_based = (desc.Attributes.AllAttributes & 1u) != 0;
+        auto to_rva = [&](uint32_t field) -> uint32_t {
+            if (rva_based) return field;
+            return va_to_rva(static_cast<uint64_t>(field)).value_or(0);
+        };
+
+        const uint32_t name_rva = to_rva(desc.DllNameRVA);
+        const uint32_t iat_rva = to_rva(desc.ImportAddressTableRVA);
+        const uint32_t int_rva = to_rva(desc.ImportNameTableRVA);
+        if (iat_rva == 0 || int_rva == 0) continue;
+
+        std::string dll_name = read_cstring(name_rva, 260).value_or("unknown_delay.dll");
+        const uint32_t step = pointer_size();
+
+        for (uint32_t slot = 0; slot < 8192; ++slot) {
+            const uint32_t cur_int = int_rva + slot * step;
+            const uint32_t cur_iat = iat_rva + slot * step;
+
+            ImportEntry ie;
+            ie.iat_rva = cur_iat;
+            ie.module_name = dll_name;
+            ie.is_delayed = true;
+
+            if (is_64bit_) {
+                auto thunk = read_u64(cur_int);
+                if (!thunk || *thunk == 0) break;
+                if ((*thunk & IMAGE_ORDINAL_FLAG64) != 0) {
+                    ie.by_ordinal = true;
+                    ie.ordinal = static_cast<uint16_t>(*thunk & 0xFFFFu);
+                } else {
+                    const uint32_t hint_rva = rva_based
+                                                  ? static_cast<uint32_t>(*thunk & 0x7FFFFFFFull)
+                                                  : va_to_rva(*thunk).value_or(0);
+                    if (hint_rva == 0) break;
+                    ie.ordinal = read_u16(hint_rva).value_or(0);
+                    ie.function_name = read_cstring(hint_rva + 2, 1024).value_or("");
+                }
+            } else {
+                auto thunk = read_u32(cur_int);
+                if (!thunk || *thunk == 0) break;
+                if ((*thunk & IMAGE_ORDINAL_FLAG32) != 0) {
+                    ie.by_ordinal = true;
+                    ie.ordinal = static_cast<uint16_t>(*thunk & 0xFFFFu);
+                } else {
+                    const uint32_t hint_rva = rva_based
+                                                  ? (*thunk & 0x7FFFFFFFu)
+                                                  : va_to_rva(static_cast<uint64_t>(*thunk)).value_or(0);
+                    if (hint_rva == 0) break;
+                    ie.ordinal = read_u16(hint_rva).value_or(0);
+                    ie.function_name = read_cstring(hint_rva + 2, 1024).value_or("");
                 }
             }
             imports_by_iat_rva_[cur_iat] = std::move(ie);

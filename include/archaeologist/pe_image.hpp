@@ -35,11 +35,13 @@ struct ImportEntry {
     std::string function_name;
     uint16_t ordinal = 0;
     bool by_ordinal = false;
+    bool is_delayed = false;
 };
 
 class PEImage {
 public:
     bool load(const std::filesystem::path& path, std::string* err = nullptr);
+    bool load_from_memory(std::vector<uint8_t> bytes, const std::string& virtual_name = "<memory>", std::string* err = nullptr);
 
     bool is_loaded() const { return loaded_; }
     bool is_64bit() const { return is_64bit_; }
@@ -84,9 +86,11 @@ public:
     const ImportEntry* resolve_import_target(uint32_t code_or_iat_rva) const;
 
 private:
+    bool parse_loaded_bytes(const std::filesystem::path& label_path, std::string* err);
     void parse_relocations(uint32_t dir_rva, uint32_t dir_size);
     void parse_exports(uint32_t dir_rva, uint32_t dir_size);
     void parse_imports(uint32_t dir_rva, uint32_t dir_size);
+    void parse_delay_imports(uint32_t dir_rva, uint32_t dir_size);
     void parse_exceptions(uint32_t dir_rva, uint32_t dir_size);
     void parse_debug_dir(uint32_t dir_rva, uint32_t dir_size);
 

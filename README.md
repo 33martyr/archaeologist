@@ -23,8 +23,8 @@ ABI Archaeologist is **not** a replacement for IDA Pro or Ghidra—it operates o
 | **First-Minute Workflow** | Drops into entrypoints/exports and thousands of `sub_XXXX` routines | Maps an interactive **Subsystem Architecture Graph** in `<1s` with RVA-cited edge rationales |
 | **C++ Layout Reconstruction** | Manual struct creation (or flat RTTI dumps cluttered with `std::*` noise) | Filters `Application` vs. `Runtime/STL`, infers `sizeof(T)`, and separates **observed byte accesses** from **inferred C++ types** |
 | **Confidence & Calibration** | Implicit (a type is either applied or absent) | **Empirically calibrated 4-axis scores** (`Identity`, `VTable`, `sizeof`, `Layout`) validated against PDBs (`ECE = 6.47%`) |
-| **Version-to-Version Diffing** | External function-level CFG plugins (`BinDiff` / `Diaphora`) | Flagship **Visual Binary Evolution (`--diff`)**: canvas `[ABI BREAK]` / `[+NEW]` overlay, `/GR-` CFG structural pairing, C++20 `.hpp` diffs & SDK migration advisories |
-| **Multi-Binary & `.sys` Triage** | Separate per-binary databases; manual `DriverEntry` & `CTL_CODE` reversing | **`--ecosystem` Multi-Module Graph**: links `.exe` `DeviceIoControl` call sites & imports directly to `.dll` exports and `.sys` `IRP_MJ_DEVICE_CONTROL` `CTL_CODE` handlers |
+| **Version-to-Version Diffing** | External function-level CFG plugins (`BinDiff` / `Diaphora`) | Flagship **Visual Binary Evolution (`--diff`)**: Compatibility Score (`0–100`), tri-state `ABIBreaking`/`Compatible`/`Unknown` verdicts, per-slot VTable reorder detection, Hungarian `/GR-` matching (`UncertainMatch`), C++20 `.hpp` diffs & migration advisories |
+| **Multi-Binary & `.sys` Triage** | Separate per-binary databases; manual `DriverEntry` & `CTL_CODE` reversing | **`--ecosystem` Multi-Module Graph**: API-aware `DeviceIoControl` (reg) & `NtDeviceIoControlFile` (`[rsp+0x28]` stack) IOCTL tracking, delay-load & `GetProcAddress` links with `Confirmed`/`Possible` certainty |
 | **Decompilation & Debugging** | **Full C pseudocode decompiler**, interactive debuggers, 60+ architectures | **No pseudocode decompiler or debugger**; static Windows PE (`x64`/`x86`) Zydis assembly & basic-block CFG inspection |
 | **Deliverable Output** | `.i64` / `.idb` / `.gpr` project database | Compilable **C++20 SDK** (`cl.exe /Zs` `static_assert`-verified `.hpp` headers), Markdown/HTML/JSON reports, and IDA annotation bundles |
 
@@ -71,19 +71,19 @@ flowchart LR
 
 ### 1. Architecture, Basic-Block CFG & Layout Intelligence
 - **Subsystem Relationship Recovery**: Reconstructs `Inherits` (primary, multiple-inheritance `+offset` with adjustor thunks, and `virtual` diamond `vbtable` bases), `Constructs / Spawns` (`A` allocates and invokes `B`'s constructor), and `Composes (Ptr)` (`A` stores `B*` into `[this + offset]`, including interprocedural constructor arguments).
-- **Basic-Block Control-Flow Graph (CFG) Engine**: Builds Zydis basic-block CFGs across `.pdata` and discovered routines—recovering block leaders, fallthrough/conditional/unconditional edges, loop back-edges, cyclomatic complexity ($E - N + 2$), and RVA-invariant structural fingerprints (Weisfeiler-Lehman topological hashes, canonical mnemonic trigrams, and `[reg + disp]` field displacement vectors).
+- **Basic-Block Control-Flow Graph (CFG) Engine**: Builds full `.pdata`-bounded Zydis basic-block CFGs (up to 16,384 instructions per routine)—recovering Cooper-Harvey-Kennedy immediate dominators, natural loop nesting depth, switch jump tables, tail calls, cyclomatic complexity ($E - N + 2$), and 2-round iterative Weisfeiler-Lehman (WL) block-color multisets.
 - **Observed Access vs. Inferred Type & 4-Axis Reliability**: Separates raw instruction evidence (`8B access: 1R/2W, ctor-init`) from type certainty (`High: SSE scalar float ops`, `High: Constructed object pointer`, or `Unknown 4B scalar`) with independent `Identity`, `VTable`, `sizeof(T)` (`0% UNKNOWN` when unobserved), and `Layout` sub-scores.
 
 ### 2. Flagship Visual Binary Evolution, `.hpp` Diffs & `/GR-` Matching (`--diff`)
 Compares **Version A** vs. **Version B** of a `.dll`, `.exe`, or `.sys` (sample output in [`docs/benchmarks/sample_evolution/evolution_report.md`](docs/benchmarks/sample_evolution/evolution_report.md)):
-- **Visual Evolution Graph Overlay**: Colors subsystem cards directly on the DirectX 11 architecture canvas—Emerald `[+NEW]` for added subsystems, Amber `[ABI BREAK]` for `sizeof(T)` or VTable layout shifts (with inline `0x28 -> 0x38 (+16B)` and `vslots 3 -> 4` badges), Cyan `[~MOD]` for modified dependencies/methods, and muted Slate for ABI-compatible unchanged classes.
-- **Unified & Side-by-Side C++20 `.hpp` Diffs + Migration Advisories**: Computes LCS line-by-line C++20 header diffs (`-` / `+`) alongside split `v1 vs. v2` header views and explicit downstream SDK/modding migration advisories (heap allocation size breaks, shifted VTable hook indices, and `+0x20 -> +0x28` member offset shifts).
-- **RVA-Invariant `/GR-` Stripped Class Pairing**: Pairs RTTI-disabled `AnonClass_0xXXXX` hierarchies across recompiled builds without symbol names using greedy bipartite matching over primary VTable slot CFG/mnemonic-trigram/field-displacement similarity, member offset Jaccard overlap, and `sizeof` ratios.
+- **Binary Compatibility Score & Tri-State ABI Verdicts**: Produces an overall compatibility score (`0–100`) and strictly separates **`ABIBreaking`** (verified size/layout/VTable break), **`ABICompatible`**, and **`Unknown`** (insufficient layout evidence, preventing false ABI breaks when `sizeof` is unknown in one release).
+- **Per-Slot VTable Comparison & Visual Evolution Overlay**: Detects silent VTable slot reordering (even when slot count is unchanged), adjustor thunk changes, and in-place virtual method edits alongside the DirectX 11 canvas overlay (`[+NEW]`, `[ABI BREAK]`, `[~MOD]`), LCS C++20 `.hpp` diffs, and SDK/modding migration advisories.
+- **Global Hungarian `/GR-` Matching with Ambiguity Margin**: Uses exact Kuhn-Munkres maximum-weight bipartite matching over WL-CFG + VTable + layout similarity to pair RTTI-disabled `AnonClass_0xXXXX` classes across builds, explicitly flagging competing low-margin pairs (`< 0.06`) as **`UncertainMatch`**.
 
 ### 3. Multi-Module Ecosystem Graph (`--ecosystem`)
 Loads an entire software directory or explicit binary set (`.exe` + `.dll`s + `.sys` drivers) into one cross-binary dependency graph (sample output in [`docs/benchmarks/sample_ecosystem/ecosystem_report.md`](docs/benchmarks/sample_ecosystem/ecosystem_report.md)):
-- **PE Import → Export Binding**: Resolves module import tables against sibling PE export tables (`Client.exe -> Engine.dll` exported C++ factories and C APIs) and flags unresolved third-party module dependencies.
-- **Device Symlink & User-to-Kernel IOCTL Correlation**: Connects user-mode `CreateFileA/W("\\\\.\\...")` strings to kernel `\DosDevices\` / `\??\` symbolic links and traces `EDX`/`RDX` (`dwIoControlCode`) at user-mode `DeviceIoControl` call sites directly to matching 32-bit `CTL_CODE` dispatch handlers inside `.sys` `IRP_MJ_DEVICE_CONTROL` routines—citing exact RVAs in both binaries and flagging cross-boundary `METHOD_NEITHER` surface.
+- **Static, Delay-Load & Dynamic Import Binding**: Resolves standard PE imports, `IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT` tables, and `GetProcAddress` string xrefs against sibling PE exports—tagging every edge as **`Confirmed`** or **`Possible`** with calibrated confidence and RVA evidence.
+- **API-Aware User-to-Kernel IOCTL Correlation**: Connects user-mode `\\.\` paths to kernel `\DosDevices\` symlinks and tracks both register-passed **`DeviceIoControl`** (x64 `EDX/RDX` / x86 arg2) and stack-passed **`NtDeviceIoControlFile` / `ZwDeviceIoControlFile`** (x64 `[rsp+0x28]` arg6 / x86 arg6) directly to matching 32-bit `CTL_CODE` dispatch handlers inside `.sys` `IRP_MJ_DEVICE_CONTROL` routines.
 
 ### 4. Security Surface & Kernel Driver Intelligence
 - **Metadata vs. Enforcement Mitigation Audit**: Distinguishes PE header bits (`DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `GUARD_CF`, `NX_COMPAT`, `CET_COMPAT`) from verified binary tables (`.reloc` presence, `LoadConfig.GuardCFFunctionTable` count, `/GS` cookie VA, pre-entry TLS callback RVAs, embedded Authenticode certificate size, per-section Shannon entropy, and static `RWX` / HVCI compatibility caveats).
@@ -152,7 +152,7 @@ To evaluate ABI Archaeologist objectively against full reverse-engineering suite
 - **Windows 10 / 11 (x64)**
 - **Visual Studio 2022 or newer** (MSVC C++20 workload, bundled CMake & Ninja; **DIA SDK** auto-detected for native `.pdb` calibration and registration-free `msdia140.dll` staging)
 
-### Build & Run Strict Verification Suite (`790` Assertions Across 8 Targets, `0` Silent Skips)
+### Build & Run Strict Verification Suite (`817` Assertions Across 8 Targets, `0` Silent Skips)
 
 ```bat
 build.bat --test
@@ -208,7 +208,7 @@ archaeologist/
 │   └── mock_driver/                  # WDM SampleMockDriver.sys & Native-NT SampleNativeUserNT.exe fixtures
 ├── tests/
 │   ├── fixtures/expected_corpus_baseline.json # Committed golden regression & calibration thresholds
-│   └── test_archaeologist.cpp        # 790-assertion E2E test suite across 8 targets (0 silent skips)
+│   └── test_archaeologist.cpp        # 817-assertion E2E, adversarial CFG & malformed-PE suite (0 skips)
 └── tools/
     ├── ida_export_archaeologist.py   # IDAPython 7/8/9: IDA Pro -> ABI Archaeologist exporter
     └── ida_apply_archaeologist.py    # IDAPython 7/8/9: ABI Archaeologist -> IDA Pro struct/comment importer
