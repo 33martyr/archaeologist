@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/cpp_ast.hpp"
 #include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
@@ -36,6 +37,7 @@ private:
     void draw_security_surface_tab();
     void draw_binary_evolution_tab();
     void draw_ecosystem_tab();
+    void draw_reconstructed_cpp_tab();
     void draw_console_panel();
 
     std::filesystem::path open_file_dialog(const wchar_t* filter, const wchar_t* title);
@@ -67,6 +69,10 @@ private:
     uint32_t current_disasm_rva_ = 0;
     std::string current_disasm_label_;
     std::vector<DisasmLine> disasm_lines_;
+    std::string current_reconstructed_cpp_;
+    uint32_t current_recon_lifted_ = 0;
+    uint32_t current_recon_unsupported_ = 0;
+    double current_recon_confidence_ = 0.0;
 
     bool has_evolution_report_ = false;
     bool diff_overlay_on_graph_ = false;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(ABIArchaeologist VERSION 3.2.0 LANGUAGES C CXX)
+project(ABIArchaeologist VERSION 4.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -124,6 +124,19 @@ add_library(archaeologist_core STATIC
     src/core/binary_evolution_differ.cpp
     src/core/ecosystem_analyzer.cpp
     src/core/patch_lab.cpp
+    src/core/instruction_ir.cpp
+    src/core/instruction_lifter.cpp
+    src/core/ssa_builder.cpp
+    src/core/dataflow_analyzer.cpp
+    src/core/control_flow_reconstructor.cpp
+    src/core/cpp_ast.cpp
+    src/core/expression_reconstructor.cpp
+    src/core/cpp_codegen.cpp
+    src/core/type_reconstructor.cpp
+    src/core/function_reconstructor.cpp
+    src/core/reconstruction_pipeline.cpp
+    src/core/project_generator.cpp
+    src/core/build_validator.cpp
     src/core/pipeline.cpp
 )
 target_include_directories(archaeologist_core PUBLIC
@@ -288,6 +301,17 @@ if(MSVC)
     add_adversarial_dll(AdversarialCFG_NoRTTI_v1 "/O2;/Ob0;/GR-;/Zi"                      "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
     add_adversarial_dll(AdversarialCFG_NoRTTI_v2 "/O2;/Ob0;/GR-;/Zi;-DADVERSARIAL_V2=1"   "/DEBUG;/INCREMENTAL:NO;/OPT:NOREF;/OPT:NOICF")
 
+    # v4 Native Binary-to-C++ Reconstruction Ground-Truth Corpus
+    add_library(V4ReconCorpus SHARED samples/corpus/v4_reconstruction_corpus.cpp)
+    target_compile_options(V4ReconCorpus PRIVATE /GR /Zi /O2 /Ob0)
+    target_link_options(V4ReconCorpus PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+    add_custom_command(TARGET V4ReconCorpus POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:V4ReconCorpus>"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped/V4ReconCorpus_stripped.dll"
+    )
+
     add_library(SampleMockDriver SHARED samples/mock_driver/mock_driver.cpp)
     set_target_properties(SampleMockDriver PROPERTIES SUFFIX ".sys")
     target_compile_options(SampleMockDriver PRIVATE /GS- /O2 /Ob0 /Zl)
@@ -300,7 +324,8 @@ if(MSVC)
 
     list(APPEND SECURITY_FIXTURE_TARGETS
         Corpus_NoRTTI_v2 SampleGameClient SampleMockDriver SampleNativeUserNT
-        AdversarialCFG_v1 AdversarialCFG_v2 AdversarialCFG_NoRTTI_v1 AdversarialCFG_NoRTTI_v2)
+        AdversarialCFG_v1 AdversarialCFG_v2 AdversarialCFG_NoRTTI_v1 AdversarialCFG_NoRTTI_v2
+        V4ReconCorpus)
 endif()
 
 # 9. Automated End-to-End Test Suite

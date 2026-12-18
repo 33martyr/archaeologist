@@ -1,5 +1,7 @@
 #include "app_ui.hpp"
+#include "archaeologist/cpp_codegen.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
+#include "archaeologist/function_reconstructor.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 
@@ -303,10 +305,19 @@ void ArchaeologistAppUI::jump_to_function_asm(uint32_t func_rva, const std::stri
     current_disasm_rva_ = func_rva;
     current_disasm_label_ = label;
     disasm_lines_ = DisasmAnalyzer::disassemble_function(pipeline_.pe_image(), session_, func_rva, 160);
+    current_reconstructed_cpp_.clear();
+    current_recon_lifted_ = 0;
+    current_recon_unsupported_ = 0;
+    current_recon_confidence_ = 0.0;
     if (const auto* fn = session_.model.find_function(func_rva)) {
         if (!fn->attributed_class_key.empty()) {
             selected_class_key_ = fn->attributed_class_key;
         }
+        const auto cfn = FunctionReconstructor::reconstruct_function(pipeline_.pe_image(), session_, *fn);
+        current_reconstructed_cpp_ = CppCodegen::emit_function(cfn);
+        current_recon_lifted_ = cfn.lifted_instructions;
+        current_recon_unsupported_ = cfn.unsupported_instructions;
+        current_recon_confidence_ = cfn.confidence;
     }
     inspector_tab_request_ = 3; // Switch right pane to Disassembly & Function Intelligence tab
 }
@@ -1058,8 +1069,41 @@ void ArchaeologistAppUI::draw_inspector_panel() {
             ImGui::EndTabItem();
         }
 
+        // TAB 8: Reconstructed C++ Source (v4 IR/SSA/AST)
+        ImGuiTabItemFlags cpp_flags = (inspector_tab_request_ == 7) ? ImGuiTabItemFlags_SetSelected : 0;
+        if (ImGui::BeginTabItem("C++ Source (v4)", nullptr, cpp_flags)) {
+            if (inspector_tab_request_ == 7) inspector_tab_request_ = -1;
+            draw_reconstructed_cpp_tab();
+            ImGui::EndTabItem();
+        }
+
         ImGui::EndTabBar();
     }
+}
+
+void ArchaeologistAppUI::draw_reconstructed_cpp_tab() {
+    if (current_disasm_rva_ == 0 || current_reconstructed_cpp_.empty()) {
+        ImGui::TextDisabled("Select any function or virtual method to inspect its reconstructed C++20 body (IR -> SSA -> CFG -> AST).");
+        return;
+    }
+    ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "%s @ %s",
+                       current_disasm_label_.c_str(), format_rva_hex(current_disasm_rva_).c_str());
+    ImGui::TextDisabled("Confidence: %d%%  |  Lifted: %u insns  |  Unsupported: %u insns  |  RVA provenance inline",
+                        static_cast<int>(current_recon_confidence_ * 100.0 + 0.5),
+                        current_recon_lifted_, current_recon_unsupported_);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("View Supporting ASM")) {
+        inspector_tab_request_ = 3;
+    }
+    ImGui::Separator();
+
+    if (mono_font_) ImGui::PushFont(mono_font_);
+    ImGui::InputTextMultiline(
+        "##ReconCppView",
+        &current_reconstructed_cpp_,
+        ImVec2(-1.0f, -1.0f),
+        ImGuiInputTextFlags_ReadOnly);
+    if (mono_font_) ImGui::PopFont();
 }
 
 void ArchaeologistAppUI::draw_security_surface_tab() {
