@@ -3,7 +3,13 @@
 #include "archaeologist/pe_image.hpp"
 
 #include <Zydis/Zydis.h>
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #include <windows.h>
+#include <wincrypt.h>
+#include <softpub.h>
+#include <wintrust.h>
 
 #include <algorithm>
 #include <array>
@@ -543,8 +549,128 @@ constexpr ImportCapRule kImportRules[] = {
     {"InternetOpen",                   "Network & IPC",             "Initializes WinINet client session"},
     {"WSAStartup",                     "Network & IPC",             "Initializes Winsock TCP/UDP socket stack"},
     {"BCrypt",                         "Cryptography & Hashing",    "Invokes Windows CNG cryptographic primitive"},
-    {"CryptAcquireContext",            "Cryptography & Hashing",    "Invokes Windows CryptoAPI provider"}
+    {"CryptAcquireContext",            "Cryptography & Hashing",    "Invokes Windows CryptoAPI provider"},
+
+    // Kernel Driver Frameworks (KMDF/WDF & Filesystem Minifilter)
+    {"WdfVersionBind",                 "Kernel Framework (KMDF)",   "Binds KMDF WDF driver framework runtime"},
+    {"WdfDriverCreate",                "Kernel Framework (KMDF)",   "Creates WDF driver object and registers EvtDriver callbacks"},
+    {"WdfDeviceCreate",                "Kernel Framework (KMDF)",   "Creates WDF device object and I/O interface"},
+    {"WdfIoQueueCreate",               "Kernel Framework (KMDF)",   "Creates WDF I/O dispatch queue (EvtIoDeviceControl)"},
+    {"FltRegisterFilter",              "Kernel Minifilter (FltMgr)","Registers filesystem minifilter callback array"},
+    {"FltStartFiltering",              "Kernel Minifilter (FltMgr)","Activates filesystem minifilter I/O interception"},
+    {"FltCreateCommunicationPort",     "Kernel Minifilter (FltMgr)","Opens user-to-kernel minifilter communication port"},
+
+    // Kernel Integrity, Object/Process/Image/Registry Callbacks & Telemetry
+    {"ObRegisterCallbacks",            "Kernel Integrity & Callbacks","Registers kernel object handle creation/duplication callbacks"},
+    {"PsSetCreateProcessNotifyRoutine","Kernel Integrity & Callbacks","Registers kernel process creation/termination callback"},
+    {"PsSetLoadImageNotifyRoutine",    "Kernel Integrity & Callbacks","Registers kernel image/module load notification callback"},
+    {"PsSetCreateThreadNotifyRoutine", "Kernel Integrity & Callbacks","Registers kernel thread creation/termination callback"},
+    {"CmRegisterCallback",             "Kernel Integrity & Callbacks","Registers kernel registry configuration callback"},
+    {"KeRegisterBugCheckCallback",     "Kernel Integrity & Callbacks","Registers kernel bugcheck telemetry callback"},
+    {"KeStackAttachProcess",           "Kernel Memory & Process",   "Attaches kernel thread to target process address space"},
+    {"MmCopyVirtualMemory",            "Kernel Memory & Process",   "Copies virtual memory across process address spaces"},
+    {"MmGetSystemRoutineAddress",      "Kernel Dynamic Resolution", "Dynamically resolves kernel export by UNICODE_STRING name"},
+    {"EtwRegister",                    "Kernel Telemetry (ETW)",    "Registers Event Tracing for Windows (ETW) telemetry provider"}
 };
+
+std::string wide_to_utf8_sec(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+void inspect_authenticode_signature(const std::filesystem::path& file_path, bool has_blob, AuthenticodeInfo& out) {
+    out.has_signature_blob = has_blob;
+    if (file_path.empty() || !std::filesystem::exists(file_path)) {
+        out.trust_summary = has_blob ? "Embedded Signature Blob (In-Memory)" : "Unsigned Binary";
+        return;
+    }
+
+    const std::wstring wpath = file_path.wstring();
+
+    // 1. Cryptographic chain verification via WinVerifyTrust (offline / cache-only for deterministic latency)
+    WINTRUST_FILE_INFO file_info{};
+    file_info.cbStruct = sizeof(file_info);
+    file_info.pcwszFilePath = wpath.c_str();
+
+    WINTRUST_DATA wt_data{};
+    wt_data.cbStruct = sizeof(wt_data);
+    wt_data.dwUIChoice = WTD_UI_NONE;
+    wt_data.fdwRevocationChecks = WTD_REVOCATION_CHECK_NONE;
+    wt_data.dwUnionChoice = WTD_CHOICE_FILE;
+    wt_data.pFile = &file_info;
+    wt_data.dwStateAction = WTD_STATEACTION_VERIFY;
+    wt_data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+
+    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(nullptr, &action, &wt_data);
+    wt_data.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(nullptr, &action, &wt_data);
+
+    out.wintrust_status_code = static_cast<uint32_t>(status);
+    out.wintrust_verified = (status == ERROR_SUCCESS);
+    if (status == ERROR_SUCCESS) {
+        out.trust_summary = "Verified Authenticode Chain (WinVerifyTrust OK)";
+    } else if (status == static_cast<LONG>(TRUST_E_NOSIGNATURE)) {
+        out.trust_summary = has_blob ? "Signature Present (Unrecognized Format)" : "Unsigned Binary";
+    } else if (status == static_cast<LONG>(CERT_E_EXPIRED)) {
+        out.trust_summary = "Signed (Certificate Expired)";
+    } else if (status == static_cast<LONG>(CERT_E_UNTRUSTEDROOT)) {
+        out.trust_summary = "Signed (Untrusted / Test Root CA)";
+    } else {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "Signature Verification Failed (0x%08X)", static_cast<uint32_t>(status));
+        out.trust_summary = buf;
+    }
+
+    // 2. Extract PKCS#7 signer certificate subject & issuer CN via CryptQueryObject
+    DWORD enc = 0, content_type = 0, fmt_type = 0;
+    HCERTSTORE store = nullptr;
+    HCRYPTMSG msg = nullptr;
+    if (CryptQueryObject(
+            CERT_QUERY_OBJECT_FILE,
+            wpath.c_str(),
+            CERT_QUERY_CONTENT_FLAG_ALL,
+            CERT_QUERY_FORMAT_FLAG_BINARY,
+            0, &enc, &content_type, &fmt_type, &store, &msg, nullptr)) {
+        out.has_signature_blob = true;
+        DWORD signer_info_sz = 0;
+        if (msg && CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signer_info_sz) && signer_info_sz > 0) {
+            std::vector<uint8_t> si_buf(signer_info_sz);
+            if (CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, si_buf.data(), &signer_info_sz)) {
+                const auto* si = reinterpret_cast<const CMSG_SIGNER_INFO*>(si_buf.data());
+                if (si->HashAlgorithm.pszObjId) {
+                    const std::string oid = si->HashAlgorithm.pszObjId;
+                    if (oid == szOID_NIST_sha256) out.digest_algorithm = "SHA-256";
+                    else if (oid == szOID_OIWSEC_sha1) out.digest_algorithm = "SHA-1";
+                    else if (oid == szOID_NIST_sha384) out.digest_algorithm = "SHA-384";
+                    else out.digest_algorithm = oid;
+                }
+                if (store) {
+                    CERT_INFO ci{};
+                    ci.Issuer = si->Issuer;
+                    ci.SerialNumber = si->SerialNumber;
+                    if (PCCERT_CONTEXT cert = CertFindCertificateInStore(
+                            store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, &ci, nullptr)) {
+                        wchar_t name_buf[256]{};
+                        if (CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name_buf, 256) > 1) {
+                            out.signer_subject = wide_to_utf8_sec(name_buf);
+                        }
+                        if (CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_NAME_ISSUER_FLAG, nullptr, name_buf, 256) > 1) {
+                            out.signer_issuer = wide_to_utf8_sec(name_buf);
+                        }
+                        CertFreeCertificateContext(cert);
+                    }
+                }
+            }
+        }
+        if (msg) CryptMsgClose(msg);
+        if (store) CertCloseStore(store, 0);
+    }
+}
 
 } // namespace
 
@@ -831,18 +957,24 @@ void SecuritySurfaceAnalyzer::analyze(const PEImage& pe, AnalysisSession& sessio
     }
 
     {
+        inspect_authenticode_signature(pe.file_path(), sec.has_embedded_authenticode, sec.authenticode);
         MitigationFinding mf;
         mf.name = "Authenticode & Pre-Entry TLS";
-        mf.metadata_claim = sec.has_embedded_authenticode
-                                ? ("Certificate directory present (" + std::to_string(sec.authenticode_size) + " bytes)")
+        mf.metadata_claim = sec.authenticode.has_signature_blob
+                                ? ("PKCS#7 embedded (" + std::to_string(sec.authenticode_size) + "B" +
+                                   (!sec.authenticode.signer_subject.empty() ? (", Signer: " + sec.authenticode.signer_subject) : "") +
+                                   (!sec.authenticode.digest_algorithm.empty() ? (", " + sec.authenticode.digest_algorithm) : "") + ")")
                                 : "No embedded WIN_CERTIFICATE table";
-        mf.structural_evidence = sec.tls_callback_rvas.empty()
-                                     ? "0 TLS callbacks"
-                                     : (std::to_string(sec.tls_callback_rvas.size()) + " pre-entry TLS callback(s) registered");
-        mf.enforcement_note = "Static WIN_CERTIFICATE presence does not verify root trust, timestamp validity, or revocation/catalog signing.";
+        mf.structural_evidence = sec.authenticode.trust_summary + " | " +
+                                 (sec.tls_callback_rvas.empty()
+                                      ? "0 TLS callbacks"
+                                      : (std::to_string(sec.tls_callback_rvas.size()) + " pre-entry TLS callback(s)"));
+        mf.enforcement_note = "Verified via WinVerifyTrust (offline cache chain) and PKCS#7 CryptQueryObject; online CRL/OCSP revocation is intentionally skipped for deterministic offline analysis.";
         mf.status = !sec.tls_callback_rvas.empty()
                         ? "Audit (TLS Callbacks Present)"
-                        : (sec.has_embedded_authenticode ? "Signed Blob Present" : "Unsigned Binary");
+                        : (sec.authenticode.wintrust_verified
+                               ? "Signed (WinTrust Verified)"
+                               : (sec.authenticode.has_signature_blob ? "Signed (Unverified / Test CA)" : "Unsigned Binary"));
         mf.is_warning = !sec.tls_callback_rvas.empty();
         sec.mitigations.push_back(std::move(mf));
     }

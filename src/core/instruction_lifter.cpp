@@ -789,6 +789,99 @@ IRFunction InstructionLifter::lift_function(
                     IRValue res = ir.append_insn(bi, std::move(u)).dst;
                     handled = lift_write_operand(ops[0], res, false);
                 }
+            } else if (zi.mnemonic == ZYDIS_MNEMONIC_CDQ || zi.mnemonic == ZYDIS_MNEMONIC_CQO ||
+                       zi.mnemonic == ZYDIS_MNEMONIC_CWDE || zi.mnemonic == ZYDIS_MNEMONIC_CDQE) {
+                // Sign-extension into RAX/RDX (paired with IDIV or 32->64 widening)
+                if (zi.mnemonic == ZYDIS_MNEMONIC_CDQE || zi.mnemonic == ZYDIS_MNEMONIC_CWDE) {
+                    const uint16_t dst_b = (zi.mnemonic == ZYDIS_MNEMONIC_CDQE) ? 64 : 32;
+                    IRType t = IRType::make_int(dst_b, true);
+                    auto cvt = make_base(IROp::SignExtend);
+                    cvt.result_type = t;
+                    cvt.dst = IRValue::vreg(ir_slot::kRetValInt, t);
+                    cvt.operands.push_back(IRValue::vreg(ir_slot::kRetValInt, IRType::make_int(dst_b / 2, true)));
+                    note_slot_write(ir_slot::kRetValInt, false, t);
+                    ir.append_insn(bi, std::move(cvt));
+                }
+                handled = true;
+            } else if ((zi.mnemonic == ZYDIS_MNEMONIC_IDIV || zi.mnemonic == ZYDIS_MNEMONIC_DIV) && zi.operand_count_visible == 1) {
+                auto divisor = lift_read_operand(ops[0], false);
+                if (divisor.is_valid()) {
+                    const bool is_s = (zi.mnemonic == ZYDIS_MNEMONIC_IDIV);
+                    IRType t = IRType::make_int(divisor.type.bit_width, is_s);
+                    IRValue dividend = IRValue::vreg(ir_slot::kRetValInt, t);
+                    auto q = make_base(IROp::Div);
+                    q.result_type = t;
+                    q.dst = IRValue::vreg(ir_slot::kRetValInt, t);
+                    q.operands = {dividend, divisor};
+                    note_slot_write(ir_slot::kRetValInt, false, t);
+                    ir.append_insn(bi, std::move(q));
+
+                    auto rem = make_base(IROp::Mod);
+                    rem.result_type = t;
+                    rem.dst = IRValue::vreg(ir_slot::kArg1Int, t);
+                    rem.operands = {dividend, divisor};
+                    note_slot_write(ir_slot::kArg1Int, false, t);
+                    ir.append_insn(bi, std::move(rem));
+                    handled = true;
+                }
+            } else if ((zi.mnemonic == ZYDIS_MNEMONIC_ROL || zi.mnemonic == ZYDIS_MNEMONIC_ROR) && zi.operand_count_visible == 2) {
+                auto lhs = lift_read_operand(ops[0], false);
+                auto amt = lift_read_operand(ops[1], false);
+                if (lhs.is_valid() && amt.is_valid()) {
+                    const uint16_t bits = lhs.type.bit_width > 0 ? lhs.type.bit_width : 32;
+                    auto p1 = make_base(zi.mnemonic == ZYDIS_MNEMONIC_ROL ? IROp::Shl : IROp::Shr);
+                    p1.result_type = lhs.type;
+                    p1.dst = IRValue::vreg(ir.alloc_vreg_slot(), lhs.type);
+                    p1.operands = {lhs, amt};
+                    IRValue v1 = ir.append_insn(bi, std::move(p1)).dst;
+
+                    auto sub_amt = make_base(IROp::Sub);
+                    sub_amt.result_type = amt.type;
+                    sub_amt.dst = IRValue::vreg(ir.alloc_vreg_slot(), amt.type);
+                    sub_amt.operands = {IRValue::const_int(bits, amt.type.bit_width, false), amt};
+                    IRValue inv_amt = ir.append_insn(bi, std::move(sub_amt)).dst;
+
+                    auto p2 = make_base(zi.mnemonic == ZYDIS_MNEMONIC_ROL ? IROp::Shr : IROp::Shl);
+                    p2.result_type = lhs.type;
+                    p2.dst = IRValue::vreg(ir.alloc_vreg_slot(), lhs.type);
+                    p2.operands = {lhs, inv_amt};
+                    IRValue v2 = ir.append_insn(bi, std::move(p2)).dst;
+
+                    auto bor = make_base(IROp::BitOr);
+                    bor.result_type = lhs.type;
+                    bor.dst = IRValue::vreg(ir.alloc_vreg_slot(), lhs.type);
+                    bor.operands = {v1, v2};
+                    IRValue res = ir.append_insn(bi, std::move(bor)).dst;
+                    handled = lift_write_operand(ops[0], res, false);
+                }
+            } else if (zi.mnemonic == ZYDIS_MNEMONIC_BSWAP && zi.operand_count_visible == 1) {
+                auto v = lift_read_operand(ops[0], false);
+                if (v.is_valid()) {
+                    auto call_bs = make_base(IROp::Call);
+                    call_bs.call_target_name = (v.type.bit_width == 64) ? "_byteswap_uint64" : "_byteswap_ulong";
+                    call_bs.result_type = v.type;
+                    call_bs.dst = IRValue::vreg(ir.alloc_vreg_slot(), v.type);
+                    call_bs.operands = {v};
+                    IRValue res = ir.append_insn(bi, std::move(call_bs)).dst;
+                    handled = lift_write_operand(ops[0], res, false);
+                }
+            } else if ((zi.mnemonic == ZYDIS_MNEMONIC_XADD || zi.mnemonic == ZYDIS_MNEMONIC_XCHG) && zi.operand_count_visible == 2) {
+                auto a = lift_read_operand(ops[0], false);
+                auto b = lift_read_operand(ops[1], false);
+                if (a.is_valid() && b.is_valid()) {
+                    if (zi.mnemonic == ZYDIS_MNEMONIC_XADD) {
+                        auto sum = make_base(IROp::Add);
+                        sum.result_type = a.type;
+                        sum.dst = IRValue::vreg(ir.alloc_vreg_slot(), a.type);
+                        sum.operands = {a, b};
+                        IRValue sres = ir.append_insn(bi, std::move(sum)).dst;
+                        (void)lift_write_operand(ops[1], a, false);
+                        handled = lift_write_operand(ops[0], sres, false);
+                    } else {
+                        (void)lift_write_operand(ops[1], a, false);
+                        handled = lift_write_operand(ops[0], b, false);
+                    }
+                }
             }
             // --- Comparisons & Flag Consumers ---
             else if ((zi.mnemonic == ZYDIS_MNEMONIC_CMP || zi.mnemonic == ZYDIS_MNEMONIC_TEST ||

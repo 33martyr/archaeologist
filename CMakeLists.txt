@@ -147,6 +147,8 @@ target_link_libraries(archaeologist_core PUBLIC
     Zydis
     dbghelp
     bcrypt
+    crypt32
+    wintrust
     ole32
     oleaut32
 )
