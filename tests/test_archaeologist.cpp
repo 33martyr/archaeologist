@@ -1,15 +1,24 @@
 #include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/build_validator.hpp"
 #include "archaeologist/cfg_analyzer.hpp"
+#include "archaeologist/control_flow_reconstructor.hpp"
+#include "archaeologist/cpp_codegen.hpp"
+#include "archaeologist/dataflow_analyzer.hpp"
 #include "archaeologist/disasm_analyzer.hpp"
 #include "archaeologist/ecosystem_analyzer.hpp"
+#include "archaeologist/function_reconstructor.hpp"
 #include "archaeologist/ida_importer.hpp"
+#include "archaeologist/instruction_lifter.hpp"
 #include "archaeologist/intelligence_analyzer.hpp"
 #include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
+#include "archaeologist/project_generator.hpp"
+#include "archaeologist/reconstruction_pipeline.hpp"
 #include "archaeologist/security_surface.hpp"
+#include "archaeologist/ssa_builder.hpp"
 
 #include <nlohmann/json.hpp>
 #include <windows.h>
@@ -673,6 +682,95 @@ int main(int argc, char** argv) {
             ++fuzz_survived;
         }
         CHECK(fuzz_survived == 64);
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Archaeologist v4: Typed IR, Zydis Lifting, SSA/Dataflow, CFG Structuring,
+    //    C++ AST/Codegen, Full ProjectGenerator & Live CMake/MSVC BuildValidator
+    // -------------------------------------------------------------------------
+    {
+        const auto v4_dll = bin_dir / "stripped" / "V4ReconCorpus_stripped.dll";
+        CHECK_MSG(std::filesystem::exists(v4_dll), v4_dll.string());
+        if (std::filesystem::exists(v4_dll)) {
+            archaeologist::AnalysisPipeline vp;
+            archaeologist::AnalysisSession vs;
+            archaeologist::PipelineOptions vo;
+            vo.binary_path = v4_dll;
+            CHECK_MSG(vp.run(vo, vs, &err), err);
+
+            // 6A. Run full v4 ReconstructionPipeline across V4ReconCorpus_stripped.dll
+            const auto recon = archaeologist::ReconstructionPipeline::run(vp.pe_image(), vs);
+            CHECK_MSG(recon.total_functions_reconstructed >= 6,
+                      "Expected >=6 reconstructed functions in V4ReconCorpus_stripped.dll");
+            CHECK(recon.total_lifted_instructions > 50);
+            CHECK(recon.mean_confidence >= 0.65);
+
+            // 6B. Verify SSA + Dataflow + Structured Control Flow (`if` / `while`) & `this->... += ...` idiom
+            bool saw_compound_member_add = false;
+            bool saw_structured_if = false;
+            bool saw_structured_loop = false;
+            bool saw_explicit_unsupported_diag = false;
+
+            for (const auto& cf : recon.functions) {
+                const std::string code = archaeologist::CppCodegen::emit_function(cf);
+                if (code.find("this->") != std::string::npos && code.find("+=") != std::string::npos) {
+                    saw_compound_member_add = true;
+                }
+                if (code.find("if (") != std::string::npos) {
+                    saw_structured_if = true;
+                }
+                if (code.find("while (") != std::string::npos) {
+                    saw_structured_loop = true;
+                }
+                if (cf.unsupported_instructions > 0 && code.find("[UNSUPPORTED @") != std::string::npos) {
+                    saw_explicit_unsupported_diag = true;
+                }
+            }
+            CHECK_MSG(saw_compound_member_add, "Expected CCombatActor::ApplyHealthDelta reconstructed as `this->field += ...`");
+            CHECK_MSG(saw_structured_if, "Expected structured `if (...)` control flow reconstructed from CFG");
+            CHECK_MSG(saw_structured_loop, "Expected structured `while (...)` loop reconstructed from CFG");
+            CHECK_MSG(saw_explicit_unsupported_diag, "Expected unlifted instructions explicitly preserved with `[UNSUPPORTED @ 0x...]` provenance");
+
+            // 6C. Verify SSA Builder & Dataflow Analyzer directly on a lifted function
+            if (!vs.model.functions.empty()) {
+                auto ir = archaeologist::InstructionLifter::lift_function(vp.pe_image(), vs, vs.model.functions.front());
+                CHECK(!ir.blocks.empty());
+                const auto ssa_stats = archaeologist::SSABuilder::construct_ssa(ir);
+                CHECK(ir.is_ssa);
+                (void)ssa_stats;
+                const auto df_stats = archaeologist::DataflowAnalyzer::analyze_and_optimize(ir);
+                (void)df_stats;
+            }
+
+            // 6D. Generate full v4 ReconstructedProject/ and verify every required directory & metadata JSON
+            const auto proj_dir = bin_dir / "v4_test_reconstructed_project";
+            std::error_code ec;
+            std::filesystem::remove_all(proj_dir, ec);
+            archaeologist::GeneratedProjectSummary gsum;
+            CHECK_MSG(archaeologist::ProjectGenerator::generate_project(
+                          vp.pe_image(), vs, recon, proj_dir, gsum, {}, &err),
+                      err);
+            CHECK(gsum.class_headers_written >= 1);
+            CHECK(gsum.class_sources_written >= 1);
+            CHECK(std::filesystem::exists(proj_dir / "CMakeLists.txt"));
+            CHECK(std::filesystem::exists(proj_dir / "README.md"));
+            CHECK(std::filesystem::exists(proj_dir / "include" / "reconstructed" / "types" / "common_types.hpp"));
+            CHECK(std::filesystem::exists(proj_dir / "include" / "reconstructed" / "imports" / "external_imports.hpp"));
+            CHECK(std::filesystem::exists(proj_dir / "src" / "globals.cpp"));
+            CHECK(std::filesystem::exists(proj_dir / "metadata" / "binary.json"));
+            CHECK(std::filesystem::exists(proj_dir / "metadata" / "classes.json"));
+            CHECK(std::filesystem::exists(proj_dir / "metadata" / "functions.json"));
+            CHECK(std::filesystem::exists(proj_dir / "metadata" / "evidence.json"));
+            CHECK(std::filesystem::exists(proj_dir / "metadata" / "unresolved.json"));
+            CHECK(std::filesystem::exists(proj_dir / "reports" / "reconstruction.md"));
+
+            // 6E. Live BuildValidator: configure & compile the generated CMake project with MSVC!
+            const auto val = archaeologist::BuildValidator::validate_project(proj_dir, ARCHAEOLOGIST_CXX_COMPILER);
+            CHECK_MSG(val.toolchain.has_cmake, "Expected CMake detected by BuildValidator");
+            CHECK_MSG(val.configured_ok, "Expected generated v4 ReconstructedProject CMake configure PASS:\n" + val.raw_output);
+            CHECK_MSG(val.compiled_ok, "Expected generated v4 ReconstructedProject reconstructed_lib compile PASS:\n" + val.raw_output);
+            CHECK(std::filesystem::exists(proj_dir / "reports" / "compilation.md"));
+        }
     }
 
     if (g_failures == 0) {

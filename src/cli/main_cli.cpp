@@ -1,11 +1,14 @@
 #include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/binary_evolution_differ.hpp"
+#include "archaeologist/build_validator.hpp"
 #include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
 #include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
+#include "archaeologist/project_generator.hpp"
+#include "archaeologist/reconstruction_pipeline.hpp"
 
 #include <windows.h>
 
@@ -46,6 +49,8 @@ void print_usage() {
         "  --include-stl             Include STL / CRT runtime classes in exported headers\n"
         "  --no-padding              Omit explicit ABI byte-padding arrays in generated headers\n"
         "  --no-export               Run intelligence analysis & print report without writing files\n"
+        "  --reconstruct-v4          Generate full Archaeologist v4 ReconstructedProject/ (IR/SSA/AST/CMake)\n"
+        "  --validate-build          Run CMake + MSVC BuildValidator on the generated v4 project\n"
         "  -h, --help                Show this help message\n";
 }
 
@@ -69,6 +74,8 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> extra_real_binaries;
     bool run_benchmark = false;
     bool do_export = true;
+    bool run_reconstruct_v4 = false;
+    bool run_validate_build = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -105,6 +112,11 @@ int main(int argc, char** argv) {
             exp_opts.emit_layout_padding = false;
         } else if (arg == "--no-export") {
             do_export = false;
+        } else if (arg == "--reconstruct-v4") {
+            run_reconstruct_v4 = true;
+        } else if (arg == "--validate-build") {
+            run_validate_build = true;
+            run_reconstruct_v4 = true;
         } else if (arg[0] != '-' && pipe_opts.binary_path.empty()) {
             pipe_opts.binary_path = arg;
         } else {
@@ -221,7 +233,30 @@ int main(int argc, char** argv) {
         }
         const auto evo = archaeologist::BinaryEvolutionDiffer::compare(session, session_b);
         std::cout << archaeologist::BinaryEvolutionDiffer::format_markdown_report(evo) << "\n";
-        if (do_export) {
+        if (run_reconstruct_v4) {
+        const auto v4_out = out_dir.empty() ? (std::filesystem::current_path() / "ReconstructedProject") : out_dir;
+        const auto recon = archaeologist::ReconstructionPipeline::run(pipeline.pe_image(), session);
+        archaeologist::GeneratedProjectSummary gsum;
+        if (!archaeologist::ProjectGenerator::generate_project(
+                pipeline.pe_image(), session, recon, v4_out, gsum, {}, &err)) {
+            std::cerr << "v4 Project generation failed: " << err << "\n";
+            return 4;
+        }
+        std::cout << "\n[v4 ReconstructedProject Generated] " << v4_out.string()
+                  << " (" << gsum.class_headers_written << " class headers, "
+                  << recon.total_functions_reconstructed << " functions, "
+                  << recon.total_lifted_instructions << " lifted insns, "
+                  << recon.total_unsupported_instructions << " unsupported)\n";
+
+        if (run_validate_build) {
+            const auto val = archaeologist::BuildValidator::validate_project(v4_out, ARCHAEOLOGIST_CXX_COMPILER);
+            std::cout << archaeologist::BuildValidator::format_markdown_report(val) << "\n";
+            if (!val.compiled_ok) return 5;
+        }
+        return 0;
+    }
+
+    if (do_export) {
             if (!archaeologist::BinaryEvolutionDiffer::write_reports(evo, out_dir, &err)) {
                 std::cerr << "Failed writing evolution diff reports: " << err << "\n";
                 return 4;
@@ -344,6 +379,29 @@ int main(int argc, char** argv) {
                   << " / " << v.field_offset_fn << " (Prec " << static_cast<int>(v.field_precision() * 100.0 + 0.5)
                   << "%, Rec " << static_cast<int>(v.field_recall() * 100.0 + 0.5) << "%)\n"
                   << "  Calibration Error (ECE) : " << static_cast<int>(v.expected_calibration_error() * 100.0 + 0.5) << "%\n";
+    }
+
+    if (run_reconstruct_v4) {
+        const auto v4_out = out_dir.empty() ? (std::filesystem::current_path() / "ReconstructedProject") : out_dir;
+        const auto recon = archaeologist::ReconstructionPipeline::run(pipeline.pe_image(), session);
+        archaeologist::GeneratedProjectSummary gsum;
+        if (!archaeologist::ProjectGenerator::generate_project(
+                pipeline.pe_image(), session, recon, v4_out, gsum, {}, &err)) {
+            std::cerr << "v4 Project generation failed: " << err << "\n";
+            return 4;
+        }
+        std::cout << "\n[v4 ReconstructedProject Generated] " << v4_out.string()
+                  << " (" << gsum.class_headers_written << " class headers, "
+                  << recon.total_functions_reconstructed << " functions, "
+                  << recon.total_lifted_instructions << " lifted insns, "
+                  << recon.total_unsupported_instructions << " unsupported)\n";
+
+        if (run_validate_build) {
+            const auto val = archaeologist::BuildValidator::validate_project(v4_out, ARCHAEOLOGIST_CXX_COMPILER);
+            std::cout << archaeologist::BuildValidator::format_markdown_report(val) << "\n";
+            if (!val.compiled_ok) return 5;
+        }
+        return 0;
     }
 
     if (do_export) {
