@@ -138,11 +138,27 @@ StructuredCFGResult ControlFlowReconstructor::reconstruct(IRFunction& fn) {
             const auto& bb = fn.blocks[cur];
             const IRInstruction* term = find_terminator(bb);
 
-            // 1. Natural Loop Header -> WhileLoop or DoWhileLoop
+            // 1. Natural Loop Header -> DoWhileLoop (self-loop) or WhileLoop
             if (bb.is_loop_header && cur != active_loop_hdr && term && term->op == IROp::CondBranch) {
                 emitted.insert(cur);
                 const uint32_t t_bb = term->true_block;
                 const uint32_t f_bb = term->false_block;
+
+                // Single-block bottom-tested loop (`do { cur } while (cond);`)
+                if (t_bb == cur || f_bb == cur) {
+                    const bool back_on_true = (t_bb == cur);
+                    const uint32_t exit_block = back_on_true ? f_bb : t_bb;
+                    auto loop = std::make_shared<StructuredRegion>();
+                    loop->kind = StructuredRegionKind::DoWhileLoop;
+                    loop->block_id = cur;
+                    loop->invert_condition = !back_on_true;
+                    seq.push_back(std::move(loop));
+                    ++res.loop_regions;
+
+                    cur = exit_block;
+                    continue;
+                }
+
                 const bool t_in_loop = (t_bb < fn.blocks.size() && fn.blocks[t_bb].loop_depth >= bb.loop_depth && t_bb != stop_block);
                 const bool f_in_loop = (f_bb < fn.blocks.size() && fn.blocks[f_bb].loop_depth >= bb.loop_depth && f_bb != stop_block);
 

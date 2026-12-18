@@ -1,14 +1,17 @@
 #include "archaeologist/benchmark_engine.hpp"
 #include "archaeologist/binary_evolution_differ.hpp"
 #include "archaeologist/build_validator.hpp"
+#include "archaeologist/dataflow_analyzer.hpp"
 #include "archaeologist/ecosystem_analyzer.hpp"
 #include "archaeologist/ida_importer.hpp"
+#include "archaeologist/instruction_lifter.hpp"
 #include "archaeologist/patch_lab.hpp"
 #include "archaeologist/pdb_enricher.hpp"
 #include "archaeologist/pipeline.hpp"
 #include "archaeologist/project_exporter.hpp"
 #include "archaeologist/project_generator.hpp"
 #include "archaeologist/reconstruction_pipeline.hpp"
+#include "archaeologist/ssa_builder.hpp"
 
 #include <windows.h>
 
@@ -76,6 +79,7 @@ int main(int argc, char** argv) {
     bool do_export = true;
     bool run_reconstruct_v4 = false;
     bool run_validate_build = false;
+    uint32_t dump_ir_rva = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -117,6 +121,8 @@ int main(int argc, char** argv) {
         } else if (arg == "--validate-build") {
             run_validate_build = true;
             run_reconstruct_v4 = true;
+        } else if (arg == "--dump-ir" && i + 1 < argc) {
+            dump_ir_rva = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
         } else if (arg[0] != '-' && pipe_opts.binary_path.empty()) {
             pipe_opts.binary_path = arg;
         } else {
@@ -233,7 +239,21 @@ int main(int argc, char** argv) {
         }
         const auto evo = archaeologist::BinaryEvolutionDiffer::compare(session, session_b);
         std::cout << archaeologist::BinaryEvolutionDiffer::format_markdown_report(evo) << "\n";
-        if (run_reconstruct_v4) {
+        if (dump_ir_rva != 0) {
+        const auto* fn = session.model.find_function(dump_ir_rva);
+        if (!fn) {
+            std::cerr << "Function not found at RVA " << archaeologist::format_rva_hex(dump_ir_rva) << "\n";
+            return 2;
+        }
+        auto ir = archaeologist::InstructionLifter::lift_function(pipeline.pe_image(), session, *fn);
+        std::cout << "=== PRE-SSA IR ===\n" << ir.dump_text() << "\n";
+        (void)archaeologist::SSABuilder::construct_ssa(ir);
+        (void)archaeologist::DataflowAnalyzer::analyze_and_optimize(ir);
+        std::cout << "=== POST-SSA + DATAFLOW IR ===\n" << ir.dump_text() << "\n";
+        return 0;
+    }
+
+    if (run_reconstruct_v4) {
         const auto v4_out = out_dir.empty() ? (std::filesystem::current_path() / "ReconstructedProject") : out_dir;
         const auto recon = archaeologist::ReconstructionPipeline::run(pipeline.pe_image(), session);
         archaeologist::GeneratedProjectSummary gsum;
@@ -379,6 +399,20 @@ int main(int argc, char** argv) {
                   << " / " << v.field_offset_fn << " (Prec " << static_cast<int>(v.field_precision() * 100.0 + 0.5)
                   << "%, Rec " << static_cast<int>(v.field_recall() * 100.0 + 0.5) << "%)\n"
                   << "  Calibration Error (ECE) : " << static_cast<int>(v.expected_calibration_error() * 100.0 + 0.5) << "%\n";
+    }
+
+    if (dump_ir_rva != 0) {
+        const auto* fn = session.model.find_function(dump_ir_rva);
+        if (!fn) {
+            std::cerr << "Function not found at RVA " << archaeologist::format_rva_hex(dump_ir_rva) << "\n";
+            return 2;
+        }
+        auto ir = archaeologist::InstructionLifter::lift_function(pipeline.pe_image(), session, *fn);
+        std::cout << "=== PRE-SSA IR ===\n" << ir.dump_text() << "\n";
+        (void)archaeologist::SSABuilder::construct_ssa(ir);
+        (void)archaeologist::DataflowAnalyzer::analyze_and_optimize(ir);
+        std::cout << "=== POST-SSA + DATAFLOW IR ===\n" << ir.dump_text() << "\n";
+        return 0;
     }
 
     if (run_reconstruct_v4) {

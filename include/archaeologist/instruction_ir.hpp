@@ -157,10 +157,11 @@ enum class IROp : uint8_t {
     CmpGt,
     CmpGe,
 
-    // Logical
+    // Logical & Conditional Select
     LogicalAnd,
     LogicalOr,
     LogicalNot,
+    Select,     // dst = ops[0] ? ops[1] : ops[2]
 
     // Conversions & Pointer Arithmetic
     ZeroExtend,

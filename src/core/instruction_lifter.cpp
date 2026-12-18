@@ -158,6 +158,25 @@ IROp map_setcc_to_cmp_op(ZydisMnemonic m, bool& out_signed) {
     }
 }
 
+IROp map_cmov_to_cmp_op(ZydisMnemonic m, bool& out_signed) {
+    out_signed = true;
+    switch (m) {
+        case ZYDIS_MNEMONIC_CMOVZ:   return IROp::CmpEq;
+        case ZYDIS_MNEMONIC_CMOVNZ:  return IROp::CmpNe;
+        case ZYDIS_MNEMONIC_CMOVL:   out_signed = true;  return IROp::CmpLt;
+        case ZYDIS_MNEMONIC_CMOVLE:  out_signed = true;  return IROp::CmpLe;
+        case ZYDIS_MNEMONIC_CMOVNLE: out_signed = true;  return IROp::CmpGt;
+        case ZYDIS_MNEMONIC_CMOVNL:  out_signed = true;  return IROp::CmpGe;
+        case ZYDIS_MNEMONIC_CMOVB:   out_signed = false; return IROp::CmpLt;
+        case ZYDIS_MNEMONIC_CMOVBE:  out_signed = false; return IROp::CmpLe;
+        case ZYDIS_MNEMONIC_CMOVNBE: out_signed = false; return IROp::CmpGt;
+        case ZYDIS_MNEMONIC_CMOVNB:  out_signed = false; return IROp::CmpGe;
+        case ZYDIS_MNEMONIC_CMOVS:   out_signed = true;  return IROp::CmpLt;
+        case ZYDIS_MNEMONIC_CMOVNS:  out_signed = true;  return IROp::CmpGe;
+        default:                     return IROp::CmpNe;
+    }
+}
+
 std::string format_zydis_text(const ZydisFormatter& fmt, const ZydisDecodedInstruction& insn,
                               const ZydisDecodedOperand* ops, uint64_t addr) {
     char buf[160]{};
@@ -788,6 +807,33 @@ IRFunction InstructionLifter::lift_function(
                     flags.is_float = is_flt;
                     handled = true;
                 }
+            } else if (zi.meta.category == ZYDIS_CATEGORY_CMOV && zi.operand_count_visible == 2) {
+                bool is_signed = true;
+                const IROp cmp_op = map_cmov_to_cmp_op(zi.mnemonic, is_signed);
+                auto cur_dst = lift_read_operand(ops[0], false);
+                auto src_val = lift_read_operand(ops[1], false);
+                if (cur_dst.is_valid() && src_val.is_valid()) {
+                    IRValue cond_val;
+                    if (flags.valid) {
+                        IRValue lhs = flags.lhs;
+                        IRValue rhs = flags.is_test
+                                          ? IRValue::const_int(0, flags.lhs.type.bit_width, is_signed)
+                                          : flags.rhs;
+                        auto c = make_base(cmp_op);
+                        c.result_type = IRType::make_bool();
+                        c.dst = IRValue::vreg(ir.alloc_vreg_slot(), IRType::make_bool());
+                        c.operands = {lhs, rhs};
+                        cond_val = ir.append_insn(bi, std::move(c)).dst;
+                    } else {
+                        cond_val = IRValue::vreg(ir_slot::kFlagCond, IRType::make_bool());
+                    }
+                    auto sel = make_base(IROp::Select);
+                    sel.result_type = cur_dst.type;
+                    sel.dst = IRValue::vreg(ir.alloc_vreg_slot(), cur_dst.type);
+                    sel.operands = {cond_val, src_val, cur_dst};
+                    IRValue res = ir.append_insn(bi, std::move(sel)).dst;
+                    handled = lift_write_operand(ops[0], res, false);
+                }
             } else if (zi.meta.category == ZYDIS_CATEGORY_SETCC && zi.operand_count_visible == 1) {
                 bool is_signed = true;
                 const IROp cmp_op = map_setcc_to_cmp_op(zi.mnemonic, is_signed);
@@ -807,13 +853,13 @@ IRFunction InstructionLifter::lift_function(
             else if (zi.meta.category == ZYDIS_CATEGORY_COND_BR && zi.operand_count_visible >= 1 &&
                      ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
                 ZyanU64 va = 0;
-                uint32_t true_bb = bi;
+                uint32_t true_bb = 0xFFFFFFFFu;
                 if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&zi, &ops[0], pe.image_base() + cur, &va))) {
                     if (auto trva = pe.va_to_rva(va); trva && block_by_start_rva.contains(*trva)) {
                         true_bb = block_by_start_rva[*trva];
                     }
                 }
-                const uint32_t false_bb = (bi + 1 < ir.blocks.size()) ? (bi + 1) : bi;
+                const uint32_t false_bb = (bi + 1 < ir.blocks.size()) ? (bi + 1) : 0xFFFFFFFFu;
 
                 bool is_signed = true;
                 const IROp cmp_op = map_jcc_to_cmp_op(zi.mnemonic, is_signed);

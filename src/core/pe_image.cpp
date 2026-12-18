@@ -524,12 +524,56 @@ void PEImage::parse_delay_imports(uint32_t dir_rva, uint32_t dir_size) {
 
 void PEImage::parse_exceptions(uint32_t dir_rva, uint32_t dir_size) {
     const uint32_t count = dir_size / 12u; // sizeof(RUNTIME_FUNCTION) == 12 on x64
+    struct RawRF {
+        uint32_t begin = 0;
+        uint32_t end = 0;
+        uint32_t unwind = 0;
+    };
+    std::vector<RawRF> rfs;
+    rfs.reserve(std::min<uint32_t>(count, 500000));
     for (uint32_t i = 0; i < count && i < 500000; ++i) {
         const uint32_t entry_rva = dir_rva + i * 12u;
         auto begin_rva = read_u32(entry_rva);
         auto end_rva = read_u32(entry_rva + 4);
+        auto unwind_rva = read_u32(entry_rva + 8);
         if (!begin_rva || !end_rva || *begin_rva == 0 || *end_rva <= *begin_rva) continue;
-        runtime_functions_[*begin_rva] = *end_rva;
+        rfs.push_back(RawRF{*begin_rva, *end_rva, unwind_rva.value_or(0)});
+    }
+
+    // Resolve x64 UNW_FLAG_CHAININFO (0x4) chained unwind chunks back to their root function
+    auto resolve_chain_root = [&](uint32_t unwind_rva) -> std::optional<uint32_t> {
+        uint32_t cur_unwind = unwind_rva;
+        std::optional<uint32_t> root_begin;
+        for (int hops = 0; hops < 8 && cur_unwind != 0; ++hops) {
+            auto b0 = read_u8(cur_unwind);
+            auto num_codes = read_u8(cur_unwind + 2);
+            if (!b0 || !num_codes) break;
+            const uint8_t flags = (*b0 >> 3) & 0x1Fu;
+            if ((flags & 0x04u) == 0) break; // Not UNW_FLAG_CHAININFO
+            const uint32_t aligned_codes = (static_cast<uint32_t>(*num_codes) + 1u) & ~1u;
+            const uint32_t chain_off = cur_unwind + 4u + aligned_codes * 2u;
+            auto p_begin = read_u32(chain_off);
+            auto p_unwind = read_u32(chain_off + 8u);
+            if (!p_begin || *p_begin == 0) break;
+            root_begin = *p_begin;
+            cur_unwind = p_unwind.value_or(0);
+        }
+        return root_begin;
+    };
+
+    // First register all non-chained primary functions
+    for (const auto& rf : rfs) {
+        if (!resolve_chain_root(rf.unwind).has_value()) {
+            auto& slot = runtime_functions_[rf.begin];
+            if (rf.end > slot) slot = rf.end;
+        }
+    }
+    // Then merge chained unwind chunks into their root function's span
+    for (const auto& rf : rfs) {
+        if (auto root = resolve_chain_root(rf.unwind)) {
+            auto& slot = runtime_functions_[*root];
+            if (rf.end > slot) slot = rf.end;
+        }
     }
 }
 

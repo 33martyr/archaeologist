@@ -21,7 +21,8 @@ enum class CppExprKind : uint8_t {
     AddressOf,
     Cast,
     Call,
-    IndirectCall
+    IndirectCall,
+    Ternary
 };
 
 struct CppExpr;
@@ -40,6 +41,7 @@ struct CppExpr {
 
     CppExprPtr lhs;
     CppExprPtr rhs;
+    CppExprPtr cond;
     std::vector<CppExprPtr> args;
 
     static CppExprPtr make_int(int64_t v, IRType t, uint32_t rva = 0);
@@ -53,6 +55,7 @@ struct CppExpr {
     static CppExprPtr make_cast(std::string target_type, CppExprPtr expr, IRType t, uint32_t rva = 0);
     static CppExprPtr make_call(std::string callee, std::vector<CppExprPtr> args, IRType t, uint32_t rva = 0);
     static CppExprPtr make_icall(CppExprPtr fn_ptr, std::vector<CppExprPtr> args, IRType t, uint32_t rva = 0);
+    static CppExprPtr make_ternary(CppExprPtr cond, CppExprPtr true_val, CppExprPtr false_val, IRType t, uint32_t rva = 0);
 };
 
 enum class CppStmtKind : uint8_t {

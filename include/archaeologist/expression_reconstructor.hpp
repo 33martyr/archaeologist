@@ -9,11 +9,20 @@
 
 namespace archaeologist {
 
+struct PhiCopySpec {
+    std::string phi_var_name;
+    IRType phi_type;
+    IRValue incoming_val;
+    uint32_t origin_rva = 0;
+};
+
 struct ExpressionContext {
     const AnalysisSession* session = nullptr;
     const ReconstructedClass* owner_class = nullptr;
+    bool suppress_return_value = false; // True for C++ constructors & destructors
     std::unordered_map<uint64_t, CppExprPtr> ssa_expr_cache;
     std::unordered_map<uint64_t, uint32_t> ssa_use_count;
+    std::unordered_map<uint32_t, std::vector<PhiCopySpec>> phi_copies_by_pred;
 };
 
 class ExpressionReconstructor {
