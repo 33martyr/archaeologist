@@ -770,6 +770,21 @@ int main(int argc, char** argv) {
             CHECK_MSG(val.configured_ok, "Expected generated v4 ReconstructedProject CMake configure PASS:\n" + val.raw_output);
             CHECK_MSG(val.compiled_ok, "Expected generated v4 ReconstructedProject reconstructed_lib compile PASS:\n" + val.raw_output);
             CHECK(std::filesystem::exists(proj_dir / "reports" / "compilation.md"));
+
+            // 6F. Verify cryptographic Authenticode PKCS#7 / WinVerifyTrust on signed Microsoft production DLL (`msdia140.dll`)
+            const auto signed_dll = bin_dir / "msdia140.dll";
+            if (std::filesystem::exists(signed_dll)) {
+                archaeologist::AnalysisPipeline sp;
+                archaeologist::AnalysisSession ss;
+                archaeologist::PipelineOptions so;
+                so.binary_path = signed_dll;
+                CHECK_MSG(sp.run(so, ss, &err), err);
+                CHECK(ss.model.security.authenticode.has_signature_blob);
+                CHECK_MSG(ss.model.security.authenticode.wintrust_verified,
+                          "Expected WinVerifyTrust PASS on Microsoft-signed msdia140.dll: " + ss.model.security.authenticode.trust_summary);
+                CHECK_MSG(!ss.model.security.authenticode.signer_subject.empty(),
+                          "Expected PKCS#7 signer subject extracted from msdia140.dll");
+            }
         }
     }
 

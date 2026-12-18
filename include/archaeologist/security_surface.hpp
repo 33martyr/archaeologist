@@ -99,6 +99,16 @@ struct CapabilityFinding {
     std::string evidence;        // Supporting import / instruction / constant + RVA
 };
 
+struct AuthenticodeInfo {
+    bool has_signature_blob = false;
+    bool wintrust_verified = false;
+    uint32_t wintrust_status_code = 0;
+    std::string trust_summary = "Unsigned Binary";
+    std::string signer_subject;
+    std::string signer_issuer;
+    std::string digest_algorithm;
+};
+
 struct SecuritySurfaceReport {
     bool evaluated = false;
     uint16_t dll_characteristics = 0;
@@ -107,6 +117,7 @@ struct SecuritySurfaceReport {
     uint64_t overlay_bytes = 0;
     bool has_embedded_authenticode = false;
     uint32_t authenticode_size = 0;
+    AuthenticodeInfo authenticode;
     std::vector<uint32_t> tls_callback_rvas;
 
     std::vector<MitigationFinding> mitigations;
