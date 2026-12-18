@@ -151,9 +151,11 @@ ToolchainDetection BuildValidator::detect_toolchain(const std::string& compiler_
 }
 
 BuildValidationReport BuildValidator::validate_project(
-    const std::filesystem::path& project_dir,
+    const std::filesystem::path& raw_project_dir,
     const std::string& compiler_hint) {
     const auto t0 = std::chrono::steady_clock::now();
+    std::error_code abs_ec;
+    const auto project_dir = std::filesystem::absolute(raw_project_dir, abs_ec);
 
     BuildValidationReport rep;
     rep.project_dir = project_dir;

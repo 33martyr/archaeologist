@@ -117,6 +117,7 @@ std::string format_ir_op(IROp op) {
         case IROp::LogicalAnd:   return "land";
         case IROp::LogicalOr:    return "lor";
         case IROp::LogicalNot:   return "lnot";
+        case IROp::Select:       return "select";
         case IROp::ZeroExtend:   return "zext";
         case IROp::SignExtend:   return "sext";
         case IROp::Truncate:     return "trunc";

@@ -322,10 +322,21 @@ if(MSVC)
     target_link_options(SampleNativeUserNT PRIVATE /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:NativeProcessStartup /OPT:NOREF)
     target_link_libraries(SampleNativeUserNT PRIVATE ntdll)
 
+    # v4 Proof Fixture DLL (class with private fields, ctor, dtor, getter/setter, arithmetic, if/else, loop, call)
+    add_library(ProofFixture SHARED samples/corpus/proof_fixture.cpp)
+    target_compile_options(ProofFixture PRIVATE /GR /Zi /O2 /Ob0)
+    target_link_options(ProofFixture PRIVATE /DEBUG /OPT:NOREF /OPT:NOICF)
+    add_custom_command(TARGET ProofFixture POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:ProofFixture>"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/stripped/ProofFixture_stripped.dll"
+    )
+
     list(APPEND SECURITY_FIXTURE_TARGETS
         Corpus_NoRTTI_v2 SampleGameClient SampleMockDriver SampleNativeUserNT
         AdversarialCFG_v1 AdversarialCFG_v2 AdversarialCFG_NoRTTI_v1 AdversarialCFG_NoRTTI_v2
-        V4ReconCorpus)
+        V4ReconCorpus ProofFixture)
 endif()
 
 # 9. Automated End-to-End Test Suite

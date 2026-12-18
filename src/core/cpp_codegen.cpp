@@ -73,6 +73,8 @@ std::string CppCodegen::emit_expr(const CppExprPtr& expr) {
             oss << ")";
             return oss.str();
         }
+        case CppExprKind::Ternary:
+            return "((" + emit_expr(expr->cond) + ") ? (" + emit_expr(expr->lhs) + ") : (" + emit_expr(expr->rhs) + "))";
     }
     return "/* <unknown_expr> */";
 }

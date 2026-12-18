@@ -109,6 +109,17 @@ CppExprPtr CppExpr::make_icall(CppExprPtr fn_ptr, std::vector<CppExprPtr> args, 
     return e;
 }
 
+CppExprPtr CppExpr::make_ternary(CppExprPtr cond, CppExprPtr true_val, CppExprPtr false_val, IRType t, uint32_t rva) {
+    auto e = std::make_shared<CppExpr>();
+    e->kind = CppExprKind::Ternary;
+    e->cond = std::move(cond);
+    e->lhs = std::move(true_val);
+    e->rhs = std::move(false_val);
+    e->type = std::move(t);
+    e->origin_rva = rva;
+    return e;
+}
+
 CppStmtPtr CppStmt::make_block(std::vector<CppStmtPtr> stmts) {
     auto s = std::make_shared<CppStmt>();
     s->kind = CppStmtKind::Block;

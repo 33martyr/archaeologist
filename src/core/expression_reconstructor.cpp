@@ -76,10 +76,20 @@ bool is_same_member_expr(const CppExprPtr& a, const CppExprPtr& b) {
 void ExpressionReconstructor::prepare_context(const IRFunction& fn, ExpressionContext& ctx) {
     ctx.ssa_expr_cache.clear();
     ctx.ssa_use_count.clear();
+    ctx.phi_copies_by_pred.clear();
 
     for (const auto& bb : fn.blocks) {
         for (const auto& insn : bb.instructions) {
             if (insn.is_dead) continue;
+            if (insn.op == IROp::Phi && insn.dst.kind == IRValueKind::VReg && insn.dst.ssa_version > 0) {
+                const std::string pname = "phi_v" + std::to_string(insn.dst.slot_id) + "_" + std::to_string(insn.dst.ssa_version);
+                ctx.ssa_expr_cache[ssa_key(insn.dst.slot_id, insn.dst.ssa_version)] =
+                    CppExpr::make_ident(pname, insn.result_type, insn.origin_rva);
+                for (const auto& [pred_bb, val] : insn.phi_incoming) {
+                    if (val.kind == IRValueKind::Undef) continue;
+                    ctx.phi_copies_by_pred[pred_bb].push_back(PhiCopySpec{pname, insn.result_type, val, insn.origin_rva});
+                }
+            }
             for (const auto& op : insn.operands) {
                 if (op.kind == IRValueKind::VReg && op.ssa_version > 0) {
                     ++ctx.ssa_use_count[ssa_key(op.slot_id, op.ssa_version)];
@@ -176,6 +186,10 @@ CppExprPtr ExpressionReconstructor::reconstruct_block_statements(
         }
 
         if (insn.op == IROp::Return) {
+            if (ctx.suppress_return_value) {
+                // C++ constructors/destructors return `this` in RAX at ABI level; omit invalid `return this;`
+                continue;
+            }
             CppExprPtr rv = insn.operands.empty() ? nullptr : lift_value(insn.operands[0], ctx, insn.origin_rva);
             out_stmts.push_back(CppStmt::make_return(std::move(rv), insn.origin_rva));
             continue;
@@ -195,6 +209,12 @@ CppExprPtr ExpressionReconstructor::reconstruct_block_statements(
         if (insn.op == IROp::FieldStore && insn.operands.size() == 2) {
             auto base_e = lift_value(insn.operands[0], ctx, insn.origin_rva);
             auto val_e = lift_value(insn.operands[1], ctx, insn.origin_rva);
+            // Compiler-managed vptr initialization at `this + 0x0` in constructors/destructors
+            if (ctx.suppress_return_value && insn.field_offset == 0 &&
+                base_e && base_e->kind == CppExprKind::Identifier && base_e->text == "this") {
+                out_stmts.push_back(CppStmt::make_comment("vptr initialized by compiler ABI @ " + format_rva_hex(insn.origin_rva), insn.origin_rva));
+                continue;
+            }
             IRType ft = insn.operands[1].type;
             const std::string mname = resolve_member_name(ctx, insn.field_offset, ft);
             auto lhs_m = CppExpr::make_member(base_e, mname, true, ft, insn.origin_rva);
@@ -239,6 +259,16 @@ CppExprPtr ExpressionReconstructor::reconstruct_block_statements(
                 break;
             case IROp::LogicalNot:
                 if (!insn.operands.empty()) rhs = CppExpr::make_unary("!", lift_value(insn.operands[0], ctx, insn.origin_rva), insn.result_type, insn.origin_rva);
+                break;
+            case IROp::Select:
+                if (insn.operands.size() == 3) {
+                    rhs = CppExpr::make_ternary(
+                        lift_value(insn.operands[0], ctx, insn.origin_rva),
+                        lift_value(insn.operands[1], ctx, insn.origin_rva),
+                        lift_value(insn.operands[2], ctx, insn.origin_rva),
+                        insn.result_type,
+                        insn.origin_rva);
+                }
                 break;
             case IROp::ZeroExtend: case IROp::SignExtend: case IROp::Truncate:
             case IROp::IntToFloat: case IROp::FloatToInt: case IROp::BitCast:
@@ -310,6 +340,17 @@ CppExprPtr ExpressionReconstructor::reconstruct_block_statements(
             }
         } else if (insn.has_side_effects) {
             out_stmts.push_back(CppStmt::make_expr(rhs, insn.origin_rva));
+        }
+    }
+
+    // Emit SSA Phi-deconstruction copies at the end of this predecessor block (before branch/loop exit)
+    if (auto pit = ctx.phi_copies_by_pred.find(bb.id); pit != ctx.phi_copies_by_pred.end()) {
+        for (const auto& pc : pit->second) {
+            auto lhs_id = CppExpr::make_ident(pc.phi_var_name, pc.phi_type, pc.origin_rva);
+            auto rhs_e = lift_value(pc.incoming_val, ctx, pc.origin_rva);
+            if (!(rhs_e && rhs_e->kind == CppExprKind::Identifier && rhs_e->text == pc.phi_var_name)) {
+                out_stmts.push_back(CppStmt::make_assign(std::move(lhs_id), std::move(rhs_e), pc.origin_rva));
+            }
         }
     }
 

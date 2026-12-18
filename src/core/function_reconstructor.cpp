@@ -31,14 +31,43 @@ std::string sanitize_ident(const std::string& raw, uint32_t fallback_rva) {
     return out;
 }
 
+std::string resolve_export_name_for_rva(const PEImage& pe, uint32_t func_rva) {
+    if (auto it = pe.exports_by_rva().find(func_rva); it != pe.exports_by_rva().end()) {
+        return it->second;
+    }
+    // Check if an exported ILT `E9 rel32` jump thunk targets `func_rva`
+    for (const auto& exp : pe.exports()) {
+        const uint8_t* p = pe.ptr_at_rva(exp.rva, 5);
+        if (p && p[0] == 0xE9) {
+            int32_t rel = 0;
+            std::memcpy(&rel, p + 1, sizeof(rel));
+            const uint32_t target = static_cast<uint32_t>(static_cast<int64_t>(exp.rva + 5) + rel);
+            if (target == func_rva) return exp.name;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 CppFunction FunctionReconstructor::reconstruct_function(
     const PEImage& pe,
     const AnalysisSession& session,
     const AnalyzedFunction& fn) {
+    // Determine if this is an exported C free function (never misattribute extern "C" exports as class methods)
+    const std::string export_name = resolve_export_name_for_rva(pe, fn.rva);
+    AnalyzedFunction eff_fn = fn;
+    if (!export_name.empty()) {
+        eff_fn.name = export_name;
+        if (eff_fn.behavior != FunctionBehavior::Constructor &&
+            eff_fn.behavior != FunctionBehavior::Destructor &&
+            eff_fn.behavior != FunctionBehavior::DeletingDestructor) {
+            eff_fn.attributed_class_key.clear();
+        }
+    }
+
     // 1. Lift machine code into Typed IR
-    IRFunction ir = InstructionLifter::lift_function(pe, session, fn);
+    IRFunction ir = InstructionLifter::lift_function(pe, session, eff_fn);
 
     // 2. Construct SSA form
     (void)SSABuilder::construct_ssa(ir);
@@ -54,13 +83,13 @@ CppFunction FunctionReconstructor::reconstruct_function(
 
     // 6. Assemble CppFunction AST
     CppFunction out;
-    out.origin_rva = fn.rva;
-    out.end_rva = fn.end_rva;
-    out.class_key = fn.attributed_class_key;
-    out.is_method = !fn.attributed_class_key.empty();
-    out.is_exported = pe.exports_by_rva().contains(fn.rva);
-    out.is_constructor = (fn.behavior == FunctionBehavior::Constructor);
-    out.is_destructor = (fn.behavior == FunctionBehavior::Destructor || fn.behavior == FunctionBehavior::DeletingDestructor);
+    out.origin_rva = eff_fn.rva;
+    out.end_rva = eff_fn.end_rva;
+    out.class_key = eff_fn.attributed_class_key;
+    out.is_method = !eff_fn.attributed_class_key.empty();
+    out.is_exported = !export_name.empty();
+    out.is_constructor = (eff_fn.behavior == FunctionBehavior::Constructor);
+    out.is_destructor = (eff_fn.behavior == FunctionBehavior::Destructor || eff_fn.behavior == FunctionBehavior::DeletingDestructor);
     out.lifted_instructions = ir.lifted_instruction_count;
     out.unsupported_instructions = ir.unsupported_instruction_count;
     out.used_irreducible_fallback = scfg.used_irreducible_fallback;
@@ -76,10 +105,10 @@ CppFunction FunctionReconstructor::reconstruct_function(
         } else if (out.is_destructor) {
             out.name = "~" + short_c;
         } else {
-            out.name = sanitize_ident(fn.name, fn.rva);
+            out.name = sanitize_ident(eff_fn.name, eff_fn.rva);
         }
     } else {
-        out.name = sanitize_ident(fn.name, fn.rva);
+        out.name = sanitize_ident(eff_fn.name, eff_fn.rva);
     }
 
     out.return_type = (out.is_constructor || out.is_destructor) ? "void" : ir.return_type.to_cpp_type();
@@ -127,7 +156,23 @@ CppFunction FunctionReconstructor::reconstruct_function(
     ExpressionContext ectx;
     ectx.session = &session;
     ectx.owner_class = owner;
+    ectx.suppress_return_value = (out.is_constructor || out.is_destructor);
     ExpressionReconstructor::prepare_context(ir, ectx);
+
+    // Declare local variables for all live SSA Phi nodes
+    std::unordered_set<std::string> declared_phis;
+    for (const auto& [pred_bb, copies] : ectx.phi_copies_by_pred) {
+        (void)pred_bb;
+        for (const auto& pc : copies) {
+            if (declared_phis.insert(pc.phi_var_name).second) {
+                CppLocalVarDecl ld;
+                ld.type = pc.phi_type.to_cpp_type();
+                ld.name = pc.phi_var_name;
+                ld.confidence = 0.85;
+                out.locals.push_back(std::move(ld));
+            }
+        }
+    }
 
     auto lower_region = [&](auto&& self, const StructuredRegionPtr& reg, std::vector<CppStmtPtr>& dst) -> void {
         if (!reg) return;
