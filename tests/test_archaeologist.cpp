@@ -24,6 +24,7 @@
 #include <windows.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -653,6 +654,57 @@ int main(int argc, char** argv) {
         bad_lfanew[0] = 'M'; bad_lfanew[1] = 'Z';
         bad_lfanew[0x3C] = 0xFF; bad_lfanew[0x3D] = 0xFF; bad_lfanew[0x3E] = 0x7F;
         CHECK(!pe_bad.load_from_memory(bad_lfanew, "bad_lfanew.bin", &perr));
+
+        // Minimal PE32+ with one section (RVA 0x1000 -> file 0x200) holding `payload` as the given data directory
+        auto make_pe = [](size_t dir_index, uint32_t dir_size, const void* payload, size_t payload_size) {
+            std::vector<uint8_t> img(0x400, 0);
+            IMAGE_DOS_HEADER dos{};
+            dos.e_magic = IMAGE_DOS_SIGNATURE;
+            dos.e_lfanew = 0x40;
+            IMAGE_NT_HEADERS64 nt{};
+            nt.Signature = IMAGE_NT_SIGNATURE;
+            nt.FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+            nt.FileHeader.NumberOfSections = 1;
+            nt.FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER64);
+            nt.OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+            nt.OptionalHeader.SizeOfImage = 0x2000;
+            nt.OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+            nt.OptionalHeader.DataDirectory[dir_index] = {0x1000, dir_size};
+            IMAGE_SECTION_HEADER sec{};
+            sec.VirtualAddress = 0x1000;
+            sec.Misc.VirtualSize = 0x200;
+            sec.PointerToRawData = 0x200;
+            sec.SizeOfRawData = 0x200;
+            std::memcpy(img.data(), &dos, sizeof(dos));
+            std::memcpy(img.data() + 0x40, &nt, sizeof(nt));
+            std::memcpy(img.data() + 0x40 + sizeof(nt), &sec, sizeof(sec));
+            std::memcpy(img.data() + 0x200, payload, payload_size);
+            return img;
+        };
+
+        // Relocation block whose size wraps 32-bit arithmetic back to the previous block (used to loop forever)
+        {
+            const IMAGE_BASE_RELOCATION blocks[2] = {{0x1000, 8}, {0x1000, 0xFFFFFFF8u}};
+            archaeologist::PEImage reloc_pe;
+            CHECK_MSG(reloc_pe.load_from_memory(
+                          make_pe(IMAGE_DIRECTORY_ENTRY_BASERELOC, 0x100, blocks, sizeof(blocks)), "reloc_wrap.bin", &perr),
+                      perr);
+        }
+
+        // CodeView entries whose offset + size wraps 32 bits (used to read out of bounds)
+        {
+            IMAGE_DEBUG_DIRECTORY dbg[2]{};
+            dbg[0].Type = IMAGE_DEBUG_TYPE_CODEVIEW;
+            dbg[0].PointerToRawData = 0xFFFFFF00u;
+            dbg[0].SizeOfData = 0x200;
+            dbg[1].Type = IMAGE_DEBUG_TYPE_CODEVIEW;
+            dbg[1].AddressOfRawData = 0x1100;
+            dbg[1].SizeOfData = 0xFFFFFFF0u;
+            archaeologist::PEImage debug_pe;
+            CHECK_MSG(debug_pe.load_from_memory(
+                          make_pe(IMAGE_DIRECTORY_ENTRY_DEBUG, sizeof(dbg), dbg, sizeof(dbg)), "debug_wrap.bin", &perr),
+                      perr);
+        }
 
         // Deterministic byte-mutation fuzzing of a real PE image (64 mutated variants)
         const auto& real_bytes = pipeline.pe_image().raw_bytes();

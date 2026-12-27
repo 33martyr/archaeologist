@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <sstream>
@@ -10,18 +11,38 @@ namespace archaeologist {
 
 namespace {
 
+constexpr DWORD kProcessTimeoutMs = 120000;
+
+// Appends whatever is currently buffered in the pipe, without ever blocking.
+void drain_pipe(HANDLE read_pipe, std::string& out_text) {
+    char buf[4096];
+    DWORD available = 0;
+    if (!PeekNamedPipe(read_pipe, nullptr, 0, nullptr, &available, nullptr)) return;
+    while (available > 0) {
+        const DWORD to_read = std::min<DWORD>(available, static_cast<DWORD>(sizeof(buf)));
+        DWORD bytes_read = 0;
+        if (!ReadFile(read_pipe, buf, to_read, &bytes_read, nullptr) || bytes_read == 0) return;
+        out_text.append(buf, bytes_read);
+        available -= bytes_read;
+    }
+}
+
+// Runs a command and captures stdout/stderr. If it outlives `timeout_ms`, the whole process
+// tree is terminated, `out_exit_code` is WAIT_TIMEOUT and an error line is added to `out_text`.
 bool run_process_capture(
     const std::wstring& cmd_line,
     const std::filesystem::path& work_dir,
     int& out_exit_code,
-    std::string& out_text) {
+    std::string& out_text,
+    DWORD timeout_ms = kProcessTimeoutMs) {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
 
     HANDLE read_pipe = nullptr;
     HANDLE write_pipe = nullptr;
-    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) {
+    // Large buffer so chatty builds do not stall between polls.
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 1024 * 1024)) {
         return false;
     }
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
@@ -43,7 +64,7 @@ bool run_process_capture(
         nullptr,
         nullptr,
         TRUE,
-        CREATE_NO_WINDOW,
+        CREATE_NO_WINDOW | CREATE_SUSPENDED,
         nullptr,
         wd.empty() ? nullptr : wd.c_str(),
         &si,
@@ -55,16 +76,37 @@ bool run_process_capture(
         return false;
     }
 
-    char buf[4096];
-    DWORD bytes_read = 0;
-    while (ReadFile(read_pipe, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
-        out_text.append(buf, bytes_read);
-    }
-    CloseHandle(read_pipe);
+    // The job lets a timeout reach grandchildren too (cmd.exe -> cmake -> ninja -> cl).
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    const bool in_job = job != nullptr && AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
 
-    WaitForSingleObject(pi.hProcess, 120000);
+    // Poll rather than read to EOF: a hung process, or a surviving helper that inherited
+    // the pipe, would otherwise block ReadFile indefinitely.
+    const ULONGLONG start = GetTickCount64();
+    bool timed_out = false;
+    while (WaitForSingleObject(pi.hProcess, 20) == WAIT_TIMEOUT) {
+        drain_pipe(read_pipe, out_text);
+        if (GetTickCount64() - start >= timeout_ms) {
+            timed_out = true;
+            if (!in_job || !TerminateJobObject(job, WAIT_TIMEOUT)) {
+                TerminateProcess(pi.hProcess, WAIT_TIMEOUT);
+            }
+            WaitForSingleObject(pi.hProcess, 5000);
+            break;
+        }
+    }
+    drain_pipe(read_pipe, out_text);
+    CloseHandle(read_pipe);
+    if (job) CloseHandle(job);
+
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
+    if (timed_out) {
+        exit_code = WAIT_TIMEOUT;
+        out_text += "\nBuildValidator: error : process timed out after " +
+                    std::to_string(timeout_ms / 1000) + " s and was terminated\n";
+    }
     out_exit_code = static_cast<int>(exit_code);
 
     CloseHandle(pi.hThread);
