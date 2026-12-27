@@ -238,7 +238,7 @@ std::optional<uint32_t> PEImage::va_to_rva(uint64_t va) const {
 const uint8_t* PEImage::ptr_at_rva(uint32_t rva, size_t min_bytes) const {
     auto off = rva_to_file_offset(rva);
     if (!off.has_value()) return nullptr;
-    if (*off + min_bytes > bytes_.size()) return nullptr;
+    if (min_bytes > bytes_.size() - *off) return nullptr; // *off < size(); the sum could wrap on x86
     return bytes_.data() + *off;
 }
 
@@ -348,7 +348,8 @@ void PEImage::parse_relocations(uint32_t dir_rva, uint32_t dir_size) {
         auto page_rva = read_u32(cur);
         auto block_size = read_u32(cur + 4);
         if (!page_rva || !block_size || *block_size < sizeof(IMAGE_BASE_RELOCATION)) break;
-        if (cur + *block_size > end) break;
+        // Compare against the remaining bytes: `cur + *block_size` can wrap in 32 bits and move `cur` backwards forever.
+        if (*block_size > end - cur) break;
 
         const uint32_t entry_count = (*block_size - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(uint16_t);
         for (uint32_t i = 0; i < entry_count; ++i) {
@@ -588,7 +589,8 @@ void PEImage::parse_debug_dir(uint32_t dir_rva, uint32_t dir_size) {
             const uint8_t* cv = nullptr;
             if (dbg.AddressOfRawData != 0) {
                 cv = ptr_at_rva(dbg.AddressOfRawData, dbg.SizeOfData);
-            } else if (dbg.PointerToRawData != 0 && dbg.PointerToRawData + dbg.SizeOfData <= bytes_.size()) {
+            } else if (dbg.PointerToRawData != 0 && dbg.PointerToRawData < bytes_.size() &&
+                       dbg.SizeOfData <= bytes_.size() - dbg.PointerToRawData) {
                 cv = bytes_.data() + dbg.PointerToRawData;
             }
             if (cv && std::memcmp(cv, "RSDS", 4) == 0) {
