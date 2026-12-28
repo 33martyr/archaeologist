@@ -140,7 +140,14 @@ jobs:
           arch: x64
 
       - name: Configure CMake with clang-cl (Ninja, x64)
-        run: cmake -Wno-dev -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+        shell: pwsh
+        run: |
+          # Use the clang-cl bundled with Visual Studio, not the runner's standalone LLVM on PATH:
+          # the MSVC STL rejects clang versions older than the one it ships with (STL1000).
+          $clang = (Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin\clang-cl.exe') -replace '\\', '/'
+          if (-not (Test-Path $clang)) { throw "Visual Studio's clang-cl not found at $clang" }
+          & $clang --version
+          cmake -Wno-dev -S . -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=$clang" "-DCMAKE_CXX_COMPILER=$clang"
 
       - name: Build Core, CLI & GUI with clang-cl
         run: cmake --build build-clang --target archaeologist_core archaeologist-cli ABIArchaeologist --parallel
